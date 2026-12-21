@@ -8,16 +8,24 @@ info:
     contracts/entity-spec.schema.json; PostgREST generates the equivalent OpenAPI for
     every app schema automatically, so there is no hand-written per-app API.
 
-    How a request is authorized:
-    1. Envoy Gateway authenticates the user (OIDC via Keycloak, federated to Entra ID)
-       and forwards a JWT.
-    2. PostgREST verifies the JWT and switches to the app role named in its claims
-       (SET LOCAL ROLE), exposing the claims as request.jwt.claims.
-    3. Column grants (compiled from field classifications) and RLS policies with
+    How a request is authorized (the token, the route and the database role are all
+    bound to one app, so a token for app A is useless against app B):
+    1. Envoy Gateway authenticates the user (OIDC via Keycloak, federated to Entra ID).
+       Each app is its own Keycloak client: the token's `aud` is the app ID and its
+       `role` claim (app_<id>_user) is set by a Keycloak mapper, never by the user.
+    2. The Envoy route for the app's host requires `aud` = that app, **strips any
+       client-supplied Accept-Profile / Content-Profile** and sets the schema itself
+       from the route (app_<id>_prod), then forwards the JWT.
+    3. PostgREST verifies the JWT signature and switches to the role in its claims
+       (SET LOCAL ROLE). A db-pre-request function rejects the request unless the
+       claims' `aud` matches the requested schema (defense in depth).
+    4. Each app role has USAGE and grants on its own schemas only, so even a
+       mismatched role/schema pair can read nothing outside its app.
+    5. Column grants (compiled from field classifications) and RLS policies with
        WITH CHECK (compiled from the spec's access rules) decide what the user may read
        and write. Owner columns default to the caller's subject and are not updatable
        unless a role allows it.
-    4. Filter and order column names are checked against PostgREST's schema cache and
+    6. Filter and order column names are checked against PostgREST's schema cache and
        values are always bound parameters, so there is no SQL injection surface.
 
     Generated apps call this only through @corp/data-client (a postgrest-js wrapper).
@@ -138,7 +146,7 @@ components:
       name: Accept-Profile
       in: header
       required: true
-      description: App schema. Use Content-Profile on writes. Preview uses _dev, published app uses _prod.
+      description: App schema. Set by Envoy Gateway from the route (client-supplied values are stripped); Content-Profile on writes. Preview uses _dev, published app uses _prod.
       schema: { type: string, enum: [app_vendor_contracts_dev, app_vendor_contracts_prod] }
   schemas:
     Contract:

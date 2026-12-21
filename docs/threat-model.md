@@ -103,6 +103,7 @@ flowchart LR
 | STRIDE | Threat | Control |
 |---|---|---|
 | S | Request without a valid user | Envoy Gateway enforces OIDC login before the app or data API; PostgREST verifies the JWT again (ADR-0007) |
+| E | **Cross-app access** on a shared PostgREST: token for app A replayed with `Accept-Profile: app_b_prod` | Per-app Keycloak client (`aud` = app, role set by mapper); Envoy requires the audience per host and sets the profile header from the route, stripping the client's; `db-pre-request` audience/schema check; each app role granted its own schemas only |
 | I | **IDOR / cross-user reads** from buggy generated code | RLS compiled from the spec; PostgREST sets role and JWT claims on the connection, not app code (ADR-0004) |
 | T | SQL injection | No SQL from apps; PostgREST checks column names against its schema cache and binds all values |
 | I | Over-exposure of classified fields | Column grants compiled from field classification; ungranted columns never returned |
