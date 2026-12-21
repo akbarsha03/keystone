@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zoom explorer — UX prototype (mock data)</title>
+<style>
+  :root {
+    /* light (default) */
+    --bg: #f5f6f8; --stage: #fbfbfc; --panel: #ffffff; --line: #dde1e8; --grid: #e4e7ec;
+    --text: #18202e; --muted: #5d6676; --prose: #3a4250; --accent: #2563eb; --on-accent: #ffffff;
+    --card: #ffffff; --card-hover: #f6f8ff; --card-leaf: #fafbfc; --stack: #f0f2f6; --btn: #ffffff;
+    --edge: #a3abb9; --sep: #a3abb9; --shadow: 0 1px 2px rgba(16,24,40,.08);
+    --ok: #12a26f; --warn: #d9900b; --bad: #e5484d;
+    --p-experience: #2563eb; --p-control: #7c3aed; --p-data: #059669; --p-trust: #c2620a;
+  }
+  [data-theme="dark"] {
+    --bg: #0e1116; --stage: #12161d; --panel: #161b23; --line: #29303c; --grid: #1f2530;
+    --text: #e7e9ee; --muted: #8b94a5; --prose: #c5cad4; --accent: #6ea8fe; --on-accent: #0b1020;
+    --card: #1a202a; --card-hover: #1e2531; --card-leaf: #171c24; --stack: #161b23; --btn: #1b212c;
+    --edge: #3b4456; --sep: #4a5263; --shadow: none;
+    --ok: #4cc9a0; --warn: #f2b84b; --bad: #ff6b6b;
+    --p-experience: #6ea8fe; --p-control: #b08cff; --p-data: #4cc9a0; --p-trust: #f2b84b;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: 1fr 340px; height: 100vh; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px;
+    padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  header .brand { font-weight: 650; letter-spacing: .2px; }
+  header .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px; }
+  nav.crumbs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: 8px; }
+  nav.crumbs button { background: var(--btn); border: 1px solid var(--line); color: var(--muted); font: inherit; font-size: 13px;
+    cursor: pointer; padding: 3px 12px; border-radius: 99px; transition: border-color .15s, color .15s; }
+  nav.crumbs button:hover { color: var(--text); border-color: var(--accent); }
+  nav.crumbs button[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 650; cursor: default; }
+  nav.crumbs .sep { color: var(--sep); font-size: 13px; }
+  .up, .theme { background: var(--btn); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .up { margin-left: auto; }
+  .up:disabled { opacity: .35; cursor: default; }
+
+  main { position: relative; background:
+    radial-gradient(circle at 1px 1px, var(--grid) 1px, transparent 0) 0 0 / 24px 24px, var(--stage); overflow: hidden; }
+  svg { width: 100%; height: 100%; display: block; }
+  .level-title { position: absolute; left: 20px; top: 16px; pointer-events: none; }
+  .level-title .k { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+  .level-title .t { font-size: 20px; font-weight: 650; }
+  .level-title .s { color: var(--muted); max-width: 520px; }
+
+  .node { outline: none; transition: opacity .2s; }
+  .node.expand { cursor: zoom-in; }                    /* has more inside: stacked card */
+  .node.leaf { cursor: pointer; }                      /* end of the line: flat card, select only */
+  .node .stack rect { fill: var(--stack); stroke: color-mix(in srgb, var(--c) 45%, var(--line)); stroke-width: 1.5; }
+  .node .stack { transition: transform .18s ease; }
+  .node.expand:hover .stack, .node.expand:focus-visible .stack { transform: translate(4px, 4px); }
+  .node .pillbg { fill: color-mix(in srgb, var(--c) 16%, transparent); stroke: var(--c); stroke-width: 1; }
+  .node.leaf rect.card { fill: var(--card-leaf); }
+  .node.leaf .badge { fill: var(--muted); font-weight: 500; }
+  .node rect.card { filter: drop-shadow(var(--shadow)); fill: var(--card); stroke: var(--line); stroke-width: 1.5; transition: stroke .15s, fill .15s; }
+  .node:hover rect.card, .node:focus-visible rect.card, .node.sel rect.card { fill: var(--card-hover); stroke: var(--c); }
+  .node:focus-visible rect.card { stroke-width: 3; }
+  .node rect.bar { fill: var(--c); }
+  .node .kind { fill: var(--c); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; font-weight: 600; }
+  .node .title { fill: var(--text); font-size: 17px; font-weight: 650; }
+  .node .sum { fill: var(--muted); font-size: 12.5px; }
+  .node .badge { fill: var(--c); font-size: 12px; font-weight: 600; }
+  .node .dot.ok { fill: var(--ok); } .node .dot.warn { fill: var(--warn); } .node .dot.bad { fill: var(--bad); }
+  .dim { opacity: .18; }
+
+  .edge path { fill: none; stroke: var(--edge); stroke-width: 1.8; transition: stroke .15s, opacity .2s; }
+  .edge text { fill: var(--muted); font-size: 11.5px; paint-order: stroke; stroke: var(--stage); stroke-width: 5px; }
+  .edge.hot path { stroke: var(--accent); stroke-width: 2.4; }
+  .edge.hot text { fill: var(--text); }
+
+  aside { border-left: 1px solid var(--line); background: var(--panel); padding: 18px 18px 24px; overflow: auto; }
+  aside .k { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+  aside h2 { margin: 4px 0 6px; font-size: 19px; }
+  aside p { color: var(--prose); margin: 0 0 14px; }
+  aside h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); margin: 18px 0 8px; }
+  aside dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
+  aside dt { color: var(--muted); } aside dd { margin: 0; }
+  aside ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+  aside li button { width: 100%; text-align: left; background: var(--btn); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; display: flex; justify-content: space-between; }
+  aside li button:hover { border-color: var(--accent); }
+  aside li span.m { color: var(--muted); }
+  .cta { margin-top: 16px; width: 100%; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 8px;
+    padding: 9px; font: inherit; font-weight: 650; cursor: pointer; }
+  .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+
+  footer { grid-column: 1 / -1; border-top: 1px solid var(--line); padding: 8px 20px; color: var(--muted); font-size: 12px; display: flex; gap: 18px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--text); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <span class="brand">Zoom explorer</span><span class="tag">UX prototype · mock data</span>
+    <nav class="crumbs" aria-label="Breadcrumb"></nav>
+    <button class="up" title="Up one level (Esc)">↑ Up</button>
+    <button class="theme" title="Toggle light / dark"></button>
+  </header>
+  <main>
+    <div class="level-title"><div class="k"></div><div class="t"></div><div class="s"></div></div>
+    <svg role="application" aria-label="Diagram">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" style="fill: var(--edge)"/></marker>
+        <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" style="fill: var(--accent)"/></marker>
+      </defs>
+      <g id="scene"></g>
+    </svg>
+  </main>
+  <aside aria-live="polite"></aside>
+  <footer>
+    <span><b style="color:var(--text)">▣ Stacked card</b> = has more inside, click to zoom</span>
+    <span><b style="color:var(--text)">□ Flat card</b> = end of the line, click for details</span><span><kbd>Esc</kbd> up a level</span>
+    <span><kbd>Tab</kbd> + <kbd>Enter</kbd> keyboard nav</span><span>Hover to trace connections</span><span>URL keeps your place</span>
+  </footer>
+</div>
+
+<script>
+// ---------- Mock data: a fictional delivery platform, three levels deep ----------
+const N = (id, label, kind, summary, facts = {}, children = [], edges = [], status = 'ok') =>
+  ({ id, label, kind, summary, facts, children, edges, status });
+
+const COLORS = { experience: 'var(--p-experience)', control: 'var(--p-control)', data: 'var(--p-data)', trust: 'var(--p-trust)' };
+
+const ROOT = N('orbit', 'Orbit platform', 'System', 'Fictional on-demand delivery platform used as mock data. Four planes; click one to go inside.',
+  { Teams: '9', Services: '16', Regions: '3' }, [
+  N('experience', 'Experience plane', 'Plane', 'Everything a person touches: apps, console and the edge that fronts them.',
+    { Owner: 'Product eng', 'p95 latency': '180 ms' }, [
+    N('rider', 'Rider app', 'Client', 'Mobile app to order and track deliveries.', { Stack: 'React Native', MAU: '1.2M' }, [
+      N('home', 'Home feed', 'Screen', 'Nearby stores ranked by ETA.', { Owner: 'Growth', 'Crash-free': '99.8%' }),
+      N('checkout', 'Checkout', 'Screen', 'Cart, quote and payment confirmation.', { Owner: 'Payments', Conversion: '61%' }, [], [], 'warn'),
+      N('track', 'Live tracking', 'Screen', 'Map with courier position over websockets.', { Owner: 'Logistics', Refresh: '2 s' }),
+    ], [{ from: 'home', to: 'checkout', label: 'add to cart' }, { from: 'checkout', to: 'track', label: 'order placed' }]),
+    N('courier', 'Courier app', 'Client', 'Shift, job offers and navigation for couriers.', { Stack: 'Kotlin / Swift', 'Active couriers': '14k' }),
+    N('console', 'Ops console', 'Client', 'Internal web console for support and city ops.', { Stack: 'Next.js', Users: '420' }),
+    N('gateway', 'API gateway', 'Edge', 'Single front door: routing, auth and rate limits.', { Tech: 'Envoy', RPS: '9.4k' }, [
+      N('authf', 'Auth filter', 'Component', 'Validates JWTs before any route runs.', { 'Cache hit': '97%' }),
+      N('ratelimit', 'Rate limiter', 'Component', 'Token buckets per client and per user.', { 'Default limit': '50 rps' }),
+      N('router', 'Router', 'Component', 'Path-based routing to services.', { Routes: '212' }),
+    ], [{ from: 'authf', to: 'ratelimit', label: 'then' }, { from: 'ratelimit', to: 'router', label: 'then' }]),
+  ], [
+    { from: 'rider', to: 'gateway', label: 'HTTPS' }, { from: 'courier', to: 'gateway', label: 'HTTPS' },
+    { from: 'console', to: 'gateway', label: 'HTTPS' },
+  ]),
+  N('control', 'Control plane', 'Plane', 'Business services that decide what happens to an order.',
+    { Owner: 'Core platform', Deploys: '38 / week' }, [
+    N('orders', 'Orders service', 'Service', 'Owns the order lifecycle state machine.', { Lang: 'Go', SLO: '99.95%' }),
+    N('pricing', 'Pricing', 'Service', 'Quotes fees with surge and promos.', { Lang: 'Python', SLO: '99.9%' }),
+    N('dispatch', 'Dispatch engine', 'Service', 'Matches orders to couriers every second.', { Lang: 'Rust', 'Match time': '340 ms' }, [
+      N('pool', 'Courier pool', 'Component', 'Live index of available couriers by cell.', { Index: 'H3 res 8' }),
+      N('eta', 'ETA model', 'Model', 'Predicts pickup and drop-off times.', { MAE: '1.9 min' }, [], [], 'warn'),
+      N('matcher', 'Matcher', 'Component', 'Solves assignment per city per tick.', { Algorithm: 'Hungarian, batched' }),
+    ], [{ from: 'pool', to: 'matcher', label: 'candidates' }, { from: 'eta', to: 'matcher', label: 'costs' }]),
+    N('notify', 'Notifications', 'Service', 'Push, SMS and email fan-out.', { Lang: 'Node', 'Daily sends': '3.1M' }, [], [], 'bad'),
+  ], [
+    { from: 'orders', to: 'pricing', label: 'quote' }, { from: 'orders', to: 'dispatch', label: 'new order' },
+    { from: 'dispatch', to: 'notify', label: 'assigned' },
+  ]),
+  N('data', 'Data plane', 'Plane', 'Where state lives and how it flows to analytics.',
+    { Owner: 'Data platform', 'Storage': '84 TB' }, [
+    N('ordersdb', 'Orders DB', 'Store', 'Primary OLTP database.', { Engine: 'Postgres 16', Replicas: '2' }),
+    N('cache', 'Cache', 'Store', 'Hot reads for menus and courier positions.', { Engine: 'Valkey', 'Hit rate': '93%' }),
+    N('stream', 'Event stream', 'Pipe', 'Change events for every order transition.', { Engine: 'Kafka', Lag: '< 1 s' }),
+    N('warehouse', 'Warehouse', 'Store', 'Analytics and finance reporting.', { Engine: 'ClickHouse', Freshness: '5 min' }),
+  ], [
+    { from: 'ordersdb', to: 'stream', label: 'CDC' }, { from: 'stream', to: 'warehouse', label: 'sink' },
+    { from: 'cache', to: 'ordersdb', label: 'read-through' },
+  ]),
+  N('trust', 'Trust plane', 'Plane', 'Identity, secrets, policy and audit for every other plane.',
+    { Owner: 'Security eng', 'Open findings': '3' }, [
+    N('idp', 'Identity', 'Service', 'SSO and token issuance.', { Tech: 'OIDC', 'Logins / day': '210k' }),
+    N('policy', 'Policy engine', 'Service', 'Central allow / deny decisions.', { Tech: 'OPA', Rules: '146' }),
+    N('vault', 'Secrets vault', 'Store', 'Short-lived credentials for services.', { 'Rotation': '24 h' }),
+    N('audit', 'Audit log', 'Store', 'Append-only record of sensitive actions.', { Retention: '7 years' }),
+  ], [{ from: 'idp', to: 'policy', label: 'claims' }, { from: 'policy', to: 'audit', label: 'decisions' }]),
+], [
+  { from: 'experience', to: 'control', label: 'API calls' }, { from: 'control', to: 'data', label: 'reads / writes' },
+  { from: 'trust', to: 'experience', label: 'identity' }, { from: 'trust', to: 'control', label: 'policy' },
+  { from: 'data', to: 'trust', label: 'audit events' },
+]);
+
+// hand placement where auto-grid reads badly
+const place = (lvl, m) => lvl.children.forEach(k => m[k.id] && (k.pos = m[k.id]));
+place(ROOT, { experience: [0, 0], control: [1, 0], data: [2, 0], trust: [1, 1] });
+const find = (n, id) => n.id === id ? n : n.children.map(k => find(k, id)).find(Boolean);
+place(find(ROOT, 'experience'), { rider: [0, 0], courier: [0, 1], console: [0, 2], gateway: [1, 1] });
+place(find(ROOT, 'dispatch'), { pool: [0, 0], eta: [0, 1], matcher: [1, 0.5] });
+
+// colour each subtree by its plane
+(function paint(n, c) { n.color = c || COLORS[n.id] || 'var(--accent)'; n.children.forEach(k => paint(k, c || COLORS[k.id])); })(ROOT);
+
+// ---------- Layout ----------
+const W = 240, H = 132, GX = 110, GY = 90;
+function layout(level) {
+  const kids = level.children, n = kids.length;
+  const cols = n <= 3 ? n : Math.ceil(n / 2);
+  kids.forEach((k, i) => {
+    const r = Math.floor(i / cols), c = i % cols, rowCount = Math.min(cols, n - r * cols);
+    const offset = (cols - rowCount) * (W + GX) / 2;     // centre a short last row
+    const [pc, pr] = k.pos || [c + offset / (W + GX), r];  // optional hand placement: pos [col,row]
+    k.x = pc * (W + GX); k.y = pr * (H + GY);
+  });
+  const xs = kids.map(k => k.x), ys = kids.map(k => k.y);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  return { x: x0, y: y0, w: Math.max(...xs) - x0 + W, h: Math.max(...ys) - y0 + H };
+}
+
+// ---------- State ----------
+const svg = document.querySelector('svg'), scene = document.getElementById('scene');
+const aside = document.querySelector('aside'), crumbs = document.querySelector('nav.crumbs');
+const upBtn = document.querySelector('.up');
+let path = [ROOT], selected = null, busy = false, vb = { x: 0, y: 0, w: 100, h: 100 };
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const current = () => path[path.length - 1];
+
+function fit(b) {                       // pad a box and match the stage aspect ratio
+  const pad = 90, r = svg.clientWidth / svg.clientHeight || 1.6;
+  let w = b.w + pad * 2, h = b.h + pad * 2 + 60;
+  if (w / h > r) h = w / r; else w = h * r;
+  return { x: b.x + b.w / 2 - w / 2, y: b.y + b.h / 2 - h / 2 + 20, w, h };
+}
+const setVB = v => { vb = v; svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`); };
+const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const clamp = v => Math.max(0, Math.min(1, v));
+// Camera move with geometric scale: constant zoom speed, and the zoom point stays put on screen.
+function camAt(a, b, e) {
+  const w = a.w * Math.pow(b.w / a.w, e), h = a.h * Math.pow(b.h / a.h, e);
+  const f = Math.abs(a.w - b.w) < 1e-6 ? e : (a.w - w) / (a.w - b.w);
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, w, h };
+}
+const SLOW = +new URLSearchParams(location.search).get('slow') || 1;   // ?slow=5 to study the motion
+function animate(ms, frame) {           // frame(t linear 0..1, e eased 0..1)
+  ms *= SLOW;
+  return new Promise(res => {
+    if (reduced) { frame(1, 1); return res(); }
+    const t0 = performance.now();
+    (function step(now) {
+      const t = Math.min(1, (now - t0) / ms); frame(t, ease(t));
+      t < 1 ? requestAnimationFrame(step) : res();
+    })(t0);
+  });
+}
+
+// ---------- Render ----------
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent && parent.appendChild(e); return e;
+};
+function edgePath(a, b) {
+  const ax = a.x + W / 2, ay = a.y + H / 2, bx = b.x + W / 2, by = b.y + H / 2;
+  if (Math.abs(by - ay) < H / 2) {            // same row: route sideways, otherwise up/down
+    const s = Math.sign(bx - ax) || 1, x1 = ax + s * W / 2, x2 = bx - s * W / 2, m = (x1 + x2) / 2;
+    return { d: `M${x1},${ay} C${m},${ay} ${m},${by} ${x2},${by}`, lx: m, ly: (ay + by) / 2 };
+  }
+  const s = Math.sign(by - ay), y1 = ay + s * H / 2, y2 = by - s * H / 2, m = (y1 + y2) / 2;
+  return { d: `M${ax},${y1} C${ax},${m} ${bx},${m} ${bx},${y2}`, lx: (ax + bx) / 2, ly: m };
+}
+function wrap(text, max) {
+  const words = text.split(' '), lines = [''];
+  for (const w of words) { if ((lines.at(-1) + ' ' + w).trim().length > max) lines.push(w); else lines[lines.length - 1] = (lines.at(-1) + ' ' + w).trim(); }
+  return lines.slice(0, 2).map((l, i, a) => i === 1 && lines.length > 2 ? l + '…' : l);
+}
+
+// Draw one level's nodes and edges into a group; returns its bounds. Non-interactive copies are used as the
+// "preview" drawn inside a box while zooming, so the two levels share one picture and nothing has to cut.
+function drawLevel(lvl, into, interactive = true) {
+  const bounds = layout(lvl);
+  const byId = Object.fromEntries(lvl.children.map(k => [k.id, k]));
+  const eg = el('g', {}, into), ng = el('g', {}, into);
+  lvl.edges.forEach(e => {
+    const p = edgePath(byId[e.from], byId[e.to]);
+    const g = el('g', { class: 'edge', 'data-from': e.from, 'data-to': e.to }, eg);
+    el('path', { d: p.d, 'marker-end': 'url(#arrow)' }, g);
+    el('text', { x: p.lx, y: p.ly - 6, 'text-anchor': 'middle' }, g).textContent = e.label;
+  });
+  lvl.children.forEach(k => {
+    const g = el('g', { class: 'node', 'data-id': k.id, style: `--c:${k.color}`, transform: `translate(${k.x},${k.y})` }, ng);
+    const expand = k.children.length > 0;
+    g.classList.add(expand ? 'expand' : 'leaf');
+    if (expand) {                                       // two cards peeking out behind = "there is more inside"
+      const st = el('g', { class: 'stack' }, g);
+      el('rect', { width: W, height: H, rx: 12, x: 14, y: 14, opacity: .5 }, st);
+      el('rect', { width: W, height: H, rx: 12, x: 7, y: 7 }, st);
+    }
+    el('rect', { class: 'card', width: W, height: H, rx: 12 }, g);
+    const body = el('g', { class: 'body' }, g);         // everything on the card except the card itself
+    el('rect', { class: 'bar', width: 5, height: H - 24, x: 0, y: 12, rx: 2 }, body);
+    el('text', { class: 'kind', x: 20, y: 28 }, body).textContent = k.kind;
+    el('circle', { class: `dot ${k.status}`, cx: W - 20, cy: 24, r: 5 }, body);
+    el('text', { class: 'title', x: 20, y: 54 }, body).textContent = k.label;
+    wrap(k.summary, 34).forEach((l, i) => el('text', { class: 'sum', x: 20, y: 78 + i * 17 }, body).textContent = l);
+    if (expand) {
+      const label = `${k.children.length} inside  ›`;
+      el('rect', { class: 'pillbg', x: 14, y: H - 32, width: label.length * 7.2 + 16, height: 22, rx: 11 }, body);
+      el('text', { class: 'badge', x: 22, y: H - 16 }, body).textContent = label;
+    } else {
+      el('text', { class: 'badge', x: 20, y: H - 16 }, body).textContent = 'details only  ⓘ';
+    }
+    if (!interactive) return;
+    g.setAttribute('tabindex', 0); g.setAttribute('role', 'button');
+    g.setAttribute('aria-label', `${k.label}, ${k.kind}. ${k.summary}${expand ? ` Contains ${k.children.length}. Press Enter to open.` : ''}`);
+    el('title', {}, g).textContent = expand ? `Open ${k.label} (${k.children.length} inside)` : `${k.label}: no further levels, click for details`;
+    g.addEventListener('click', () => open(k));
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(k); } });
+    g.addEventListener('mouseenter', () => trace(k.id));
+    g.addEventListener('mouseleave', () => trace(selected && selected.id));
+    g.addEventListener('focus', () => { trace(k.id); panel(k); });
+  });
+  return bounds;
+}
+
+function render() {
+  const lvl = current();
+  scene.innerHTML = ''; scene.style.opacity = 1;
+  const bounds = drawLevel(lvl, scene);
+  // header bits
+  const t = document.querySelector('.level-title');
+  t.querySelector('.k').textContent = path.length === 1 ? 'Overview' : `Inside · ${lvl.kind}`;
+  t.querySelector('.t').textContent = lvl.label;
+  t.querySelector('.s').textContent = lvl.summary;
+  crumbs.innerHTML = '';
+  path.forEach((p, i) => {
+    if (i) crumbs.append(Object.assign(document.createElement('span'), { className: 'sep', textContent: '›' }));
+    const b = Object.assign(document.createElement('button'), { textContent: p.label });
+    if (i === path.length - 1) b.setAttribute('aria-current', 'page'); else b.onclick = () => goTo(i);
+    crumbs.append(b);
+  });
+  upBtn.disabled = path.length === 1;
+  location.hash = path.slice(1).map(p => p.id).join('/');
+  return fit(bounds);
+}
+
+function trace(id) {
+  const lvl = current(), linked = new Set([id]);
+  lvl.edges.forEach(e => { if (e.from === id) linked.add(e.to); if (e.to === id) linked.add(e.from); });
+  scene.querySelectorAll('.node').forEach(n => n.classList.toggle('dim', !!id && !linked.has(n.dataset.id)));
+  scene.querySelectorAll('.edge').forEach(e => {
+    const hot = !!id && (e.dataset.from === id || e.dataset.to === id);
+    e.classList.toggle('hot', hot); e.classList.toggle('dim', !!id && !hot);
+    e.querySelector('path').setAttribute('marker-end', hot ? 'url(#arrow-hot)' : 'url(#arrow)');
+  });
+}
+
+function panel(n) {
+  const lvl = current(), isLevel = n === lvl;
+  const links = isLevel ? [] : lvl.edges.filter(e => e.from === n.id || e.to === n.id).map(e =>
+    e.from === n.id ? `→ ${lvl.children.find(k => k.id === e.to).label} <span class="m">${e.label}</span>`
+                    : `← ${lvl.children.find(k => k.id === e.from).label} <span class="m">${e.label}</span>`);
+  const status = { ok: 'Healthy', warn: 'Degraded', bad: 'Incident' }[n.status];
+  aside.innerHTML = `
+    <div class="k">${isLevel ? 'You are here' : 'Selected'} · ${n.kind}</div>
+    <h2>${n.label}</h2>
+    <p>${n.summary}</p>
+    <span class="pill">${status}</span>
+    <h3>Facts</h3>
+    <dl>${Object.entries(n.facts).map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>
+    ${n.children.length ? `<h3>Contains (${n.children.length})</h3><ul>${n.children.map(c =>
+        `<li><button data-go="${c.id}">${c.label}<span class="m">${c.kind}</span></button></li>`).join('')}</ul>` : ''}
+    ${links.length ? `<h3>Connections</h3><ul>${links.map(l => `<li><button disabled>${l}</button></li>`).join('')}</ul>` : ''}
+    ${!isLevel && n.children.length ? `<button class="cta" data-open>Open ${n.label} ›</button>` : ''}
+    ${!n.children.length ? `<h3>Detail</h3><p>Leaf node: deepest level. In a real build this is where the spec, owners, runbooks and linked docs show.</p>` : ''}`;
+  aside.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
+    const c = n.children.find(k => k.id === b.dataset.go);
+    isLevel ? open(c) : open(n).then(() => open(c));
+  });
+  const cta = aside.querySelector('[data-open]'); if (cta) cta.onclick = () => open(n);
+}
+
+// ---------- Navigation ----------
+// Draw n's children, shrunk to sit inside n's box on the parent level. Returns the transform used and the
+// camera (in parent coordinates) that shows exactly what the child level's own fitted view shows.
+function embed(n) {
+  const g = el('g', { class: 'embed', 'pointer-events': 'none' }, scene);
+  const cb = drawLevel(n, g, false), f = fit(cb);
+  const s = Math.min((W - 28) / cb.w, (H - 28) / cb.h);
+  const tx = n.x + W / 2 - s * (cb.x + cb.w / 2), ty = n.y + H / 2 - s * (cb.y + cb.h / 2);
+  g.setAttribute('transform', `translate(${tx},${ty}) scale(${s})`);
+  const toParent = v => ({ x: tx + s * v.x, y: ty + s * v.y, w: s * v.w, h: s * v.h });
+  return { g, cam: toParent(f), toParent };
+}
+// p = 0: parent level as normal. p = 1: only the child level, filling the screen.
+function crossfade(n, emb, p) {
+  scene.querySelectorAll(':scope > g:not(.embed) .edge, :scope > g:not(.embed) .node').forEach(x => {
+    if (x.dataset.id !== n.id) x.style.opacity = 1 - clamp(p / .35);            // siblings leave first
+  });
+  const box = scene.querySelector(`:scope > g:not(.embed) [data-id="${n.id}"]`);
+  box.querySelector('.body').style.opacity = 1 - clamp(p / .3);                  // card text clears
+  const st = box.querySelector('.stack'); if (st) st.style.opacity = 1 - clamp(p / .3);
+  emb.g.style.opacity = clamp((p - .15) / .45);                                 // children fade up inside
+  box.querySelector('.card').style.opacity = 1 - clamp((p - .6) / .4);          // card frame goes last
+}
+
+async function open(n) {
+  if (busy) return;
+  if (!n.children.length) {                         // leaf: select, don't zoom
+    selected = n; scene.querySelectorAll('.node').forEach(g => g.classList.toggle('sel', g.dataset.id === n.id));
+    trace(n.id); panel(n); return;
+  }
+  if (n === current()) return;
+  busy = true; trace(null);
+  const emb = embed(n), from = { ...vb };
+  await animate(750, (t, e) => { setVB(camAt(from, emb.cam, e)); crossfade(n, emb, t); });
+  path.push(n); selected = null;
+  setVB(render()); panel(n);                        // same picture, now as the real child level
+  settle();
+}
+
+async function goTo(i) {
+  if (busy || i < 0 || i >= path.length - 1) return;
+  pendingUp += path.length - 2 - i;                  // breadcrumb jumps climb one level at a time
+  const child = path.pop(); busy = true; selected = null;
+  const childView = { ...vb }, target = render();    // parent level, with child drawn inside its box
+  const emb = embed(child), start = emb.toParent(childView);
+  setVB(start); crossfade(child, emb, 1); panel(current());
+  await animate(pendingUp ? 450 : 700, (t, e) => { setVB(camAt(start, target, e)); crossfade(child, emb, 1 - t); });
+  emb.g.remove();
+  scene.querySelectorAll('.node, .edge, .body, .stack, .card').forEach(x => x.style.opacity = '');  // let hover-dim classes work again
+  settle();
+  if (!pendingUp) scene.querySelector(`[data-id="${child.id}"]`)?.focus({ preventScroll: true });
+}
+let pendingUp = 0;                                   // Esc pressed mid-animation is queued, not dropped
+const up = () => busy ? pendingUp++ : goTo(path.length - 2);
+const settle = () => { busy = false; if (pendingUp) { pendingUp--; up(); } };
+
+upBtn.onclick = up;
+const themeBtn = document.querySelector('.theme');
+function setTheme(t) {
+  document.documentElement.dataset.theme = t; localStorage.setItem('ze-theme', t);
+  themeBtn.textContent = t === 'dark' ? '☀ Light' : '☾ Dark';
+}
+setTheme(localStorage.getItem('ze-theme') || 'light');
+themeBtn.onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+addEventListener('keydown', e => { if (e.key === 'Escape' || (e.key === 'Backspace' && e.target === document.body)) up(); });
+svg.addEventListener('click', e => { if (e.target === svg) { selected = null; trace(null); panel(current()); } });
+addEventListener('resize', () => setVB(fit(layout(current()))));
+
+// deep link: #experience/gateway
+for (const id of location.hash.slice(1).split('/').filter(Boolean)) {
+  const next = current().children.find(k => k.id === id);
+  if (next && next.children.length) { layout(current()); path.push(next); } else break;
+}
+setVB(render()); panel(current());
+</script>
+</body>
+</html>

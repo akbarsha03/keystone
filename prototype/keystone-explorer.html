@@ -1,0 +1,779 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keystone — system design explorer</title>
+<style>
+  :root {
+    /* light (default) */
+    --bg: #f5f6f8; --stage: #fbfbfc; --panel: #ffffff; --line: #dde1e8; --grid: #e4e7ec;
+    --text: #18202e; --muted: #5d6676; --prose: #3a4250; --accent: #2563eb; --on-accent: #ffffff;
+    --card: #ffffff; --card-hover: #f6f8ff; --card-leaf: #fafbfc; --stack: #f0f2f6; --btn: #ffffff;
+    --edge: #a3abb9; --sep: #a3abb9; --shadow: 0 1px 2px rgba(16,24,40,.08);
+    --ok: #12a26f; --warn: #d9900b; --bad: #e5484d;
+    --p-people: #2563eb; --p-platform: #7c3aed; --p-ai: #db2777; --p-sandbox: #dc2626;
+    --p-data: #059669; --p-publish: #0891b2; --p-trust: #c2620a; --p-ops: #475569;
+  }
+  [data-theme="dark"] {
+    --bg: #0e1116; --stage: #12161d; --panel: #161b23; --line: #29303c; --grid: #1f2530;
+    --text: #e7e9ee; --muted: #8b94a5; --prose: #c5cad4; --accent: #6ea8fe; --on-accent: #0b1020;
+    --card: #1a202a; --card-hover: #1e2531; --card-leaf: #171c24; --stack: #161b23; --btn: #1b212c;
+    --edge: #3b4456; --sep: #4a5263; --shadow: none;
+    --ok: #4cc9a0; --warn: #f2b84b; --bad: #ff6b6b;
+    --p-people: #6ea8fe; --p-platform: #b08cff; --p-ai: #f472b6; --p-sandbox: #f87171;
+    --p-data: #4cc9a0; --p-publish: #22d3ee; --p-trust: #f2b84b; --p-ops: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { --pw: 480px; display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: 1fr var(--pw); height: 100vh; transition: grid-template-columns .25s ease; }
+  .app.wide { --pw: min(860px, 60vw); }
+  main, aside { min-height: 0; }
+  header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px;
+    padding: 12px 20px; border-bottom: 1px solid var(--line); }
+  header .brand { font-weight: 650; letter-spacing: .2px; }
+  header .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px; }
+  nav.crumbs { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-left: 8px; }
+  nav.crumbs button { background: var(--btn); border: 1px solid var(--line); color: var(--muted); font: inherit; font-size: 13px;
+    cursor: pointer; padding: 3px 12px; border-radius: 99px; transition: border-color .15s, color .15s; }
+  nav.crumbs button:hover { color: var(--text); border-color: var(--accent); }
+  nav.crumbs button[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 650; cursor: default; }
+  nav.crumbs .sep { color: var(--sep); font-size: 13px; }
+  .up, .theme { background: var(--btn); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  .up { margin-left: auto; }
+  .up:disabled { opacity: .35; cursor: default; }
+
+  main { position: relative; background:
+    radial-gradient(circle at 1px 1px, var(--grid) 1px, transparent 0) 0 0 / 24px 24px, var(--stage); overflow: hidden; }
+  svg { width: 100%; height: 100%; display: block; }
+  .level-title { position: absolute; left: 20px; top: 16px; pointer-events: none; }
+  .level-title .k { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+  .level-title .t { font-size: 20px; font-weight: 650; }
+  .level-title .s { color: var(--muted); max-width: 520px; }
+
+  .node { outline: none; transition: opacity .2s; }
+  .node.expand { cursor: zoom-in; }                    /* has more inside: stacked card */
+  .node.leaf { cursor: pointer; }                      /* end of the line: flat card, select only */
+  .node .stack rect { fill: var(--stack); stroke: color-mix(in srgb, var(--c) 45%, var(--line)); stroke-width: 1.5; }
+  .node .stack { transition: transform .18s ease; }
+  .node.expand:hover .stack, .node.expand:focus-visible .stack { transform: translate(4px, 4px); }
+  .node .pillbg { fill: color-mix(in srgb, var(--c) 16%, transparent); stroke: var(--c); stroke-width: 1; }
+  .node.leaf rect.card { fill: var(--card-leaf); }
+  .node.leaf .badge { fill: var(--muted); font-weight: 500; }
+  .node rect.card { filter: drop-shadow(var(--shadow)); fill: var(--card); stroke: var(--line); stroke-width: 1.5; transition: stroke .15s, fill .15s; }
+  .node:hover rect.card, .node:focus-visible rect.card, .node.sel rect.card { fill: var(--card-hover); stroke: var(--c); }
+  .node:focus-visible rect.card { stroke-width: 3; }
+  .node rect.bar { fill: var(--c); }
+  .node .kind { fill: var(--c); font-size: 11px; letter-spacing: 1px; text-transform: uppercase; font-weight: 600; }
+  .node .title { fill: var(--text); font-size: 17px; font-weight: 650; }
+  .node .sum { fill: var(--muted); font-size: 12.5px; }
+  .node .badge { fill: var(--c); font-size: 12px; font-weight: 600; }
+  .node .dot.custom { fill: var(--c); }
+  .node .dot.oss { fill: var(--card); stroke: var(--c); stroke-width: 2; }
+  .node .dot.ok { fill: var(--ok); } .node .dot.warn { fill: var(--warn); } .node .dot.bad { fill: var(--bad); }
+  .dim { opacity: .18; }
+
+  .edge path { fill: none; stroke: var(--edge); stroke-width: 1.8; transition: stroke .15s, opacity .2s; }
+  .edge text { fill: var(--muted); font-size: 11.5px; paint-order: stroke; stroke: var(--stage); stroke-width: 5px; }
+  .edge.hot path { stroke: var(--accent); stroke-width: 2.4; }
+  .edge.hot text { fill: var(--text); }
+
+  aside { border-left: 1px solid var(--line); background: var(--panel); padding: 18px 18px 24px; overflow: auto; }
+  aside .k { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); }
+  aside h2 { margin: 4px 0 6px; font-size: 19px; }
+  aside p { color: var(--prose); margin: 0 0 14px; }
+  aside h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); margin: 18px 0 8px; }
+  aside dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
+  aside dt { color: var(--muted); } aside dd { margin: 0; }
+  aside ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; }
+  aside li button { width: 100%; text-align: left; background: var(--btn); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; display: flex; justify-content: space-between; }
+  aside li button:hover { border-color: var(--accent); }
+  aside li span.m { color: var(--muted); }
+  .cta { margin-top: 16px; width: 100%; background: var(--accent); color: var(--on-accent); border: 0; border-radius: 8px;
+    padding: 9px; font: inherit; font-weight: 650; cursor: pointer; }
+  .ptop { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .widen { background: var(--btn); color: var(--muted); border: 1px solid var(--line); border-radius: 6px; font: inherit; font-size: 12px; padding: 3px 8px; cursor: pointer; }
+  .widen:hover { color: var(--text); border-color: var(--accent); }
+  aside h2 { font-size: 22px; }
+  .key { border-left: 3px solid var(--kc); background: color-mix(in srgb, var(--kc) 9%, transparent); padding: 10px 12px;
+    border-radius: 0 8px 8px 0; margin: 12px 0 14px; font-weight: 560; color: var(--text); line-height: 1.5; }
+  .badge-b { display: inline-block; font-size: 11.5px; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); margin-bottom: 4px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 4px 0 4px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+  .stat b { display: block; font-size: 15px; } .stat span { color: var(--muted); font-size: 12px; }
+  aside table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  aside th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11.5px; border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0; }
+  aside td { border-bottom: 1px solid var(--line); padding: 6px 10px 6px 0; vertical-align: top; color: var(--prose); }
+  aside td:first-child { color: var(--text); font-weight: 500; }
+  aside ul.bul { list-style: disc; display: block; padding-left: 18px; color: var(--prose); } aside ul.bul li { margin: 4px 0; }
+  ol.steps { counter-reset: s; list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; color: var(--prose); }
+  ol.steps li { counter-increment: s; display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
+  ol.steps li::before { content: counter(s); width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+    background: color-mix(in srgb, var(--kc) 14%, transparent); color: var(--kc); font-size: 11px; font-weight: 700; }
+  aside .docs a { color: var(--accent); text-decoration: none; } aside .docs a:hover { text-decoration: underline; }
+  .pill { display: inline-block; font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+
+  footer { grid-column: 1 / -1; border-top: 1px solid var(--line); padding: 8px 20px; color: var(--muted); font-size: 12px; display: flex; gap: 18px; }
+  kbd { font: 11px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; color: var(--text); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <span class="brand">Keystone</span><span class="tag">System design explorer</span>
+    <nav class="crumbs" aria-label="Breadcrumb"></nav>
+    <button class="up" title="Up one level (Esc)">↑ Up</button>
+    <button class="theme" title="Toggle light / dark"></button>
+  </header>
+  <main>
+    <div class="level-title"><div class="k"></div><div class="t"></div><div class="s"></div></div>
+    <svg role="application" aria-label="Diagram">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" style="fill: var(--edge)"/></marker>
+        <marker id="arrow-hot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" style="fill: var(--accent)"/></marker>
+      </defs>
+      <g id="scene"></g>
+    </svg>
+  </main>
+  <aside aria-live="polite"></aside>
+  <footer>
+    <span><b style="color:var(--text)">▣ Stacked card</b> = has more inside, click to zoom</span>
+    <span><b style="color:var(--text)">□ Flat card</b> = end of the line, click for details</span>
+    <span><b style="color:var(--text)">●</b> we build · <b style="color:var(--text)">○</b> adopted open source</span><span><kbd>Esc</kbd> up a level</span>
+    <span><kbd>Tab</kbd> + <kbd>Enter</kbd> keyboard nav</span><span>Hover to trace connections</span><span>URL keeps your place</span>
+  </footer>
+</div>
+
+<script>
+// ---------- Keystone design, as an explorable tree (source: docs/design.md) ----------
+// N(id, label, kind, card summary, opts, children, edges). opts: about, key, facts, sections, tech, docs, build, layout
+const N = (id, label, kind, summary, o = {}, children = [], edges = []) =>
+  ({ id, label, kind, summary, o, children, edges: edges.map(([from, to, label = '']) => ({ from, to, label })) });
+const D = (label, path) => [label, path];
+const DESIGN = 'docs/design.md';
+
+const COLORS = { people: 'var(--p-people)', platform: 'var(--p-platform)', ai: 'var(--p-ai)', sandbox: 'var(--p-sandbox)',
+  data: 'var(--p-data)', publish: 'var(--p-publish)', trust: 'var(--p-trust)', ops: 'var(--p-ops)' };
+
+// ===== 1. Builders & journey =====
+const PEOPLE = N('people', 'Builders & journey', 'Concept', 'Non-technical staff build internal tools; engineers can eject', {
+  about: 'Primary persona: non-technical staff (consultants, ops, HR, finance) who can describe what they want but can\'t review code. Secondary: engineers, who get "view code" and a one-way eject.',
+  key: 'Builders can\'t review code, so every safety property has to be a platform guarantee, never a code review.',
+  facts: { Builders: '~20k', 'Daily active': '~2k', 'Turns / builder / day': '~8' },
+  sections: [
+    { h: 'What that choice forces', list: [
+      'Every safety property is enforced by the platform: login, data access, secrets, dependencies.',
+      'Failures are never shown raw: the user sees the last working version and a plain-language message.',
+      'Templates cover the ~10 recurring internal app types, which keeps GPU count and quality under control.'] },
+    { h: 'Scope', table: [['In v1', 'Later'], ['Prompt → React app → live preview', 'Multiplayer editing'], ['Iterate in chat, versions', 'Two-way git sync'], ['Governed publish, lifecycle', 'Server-side functions, data connectors']] },
+  ],
+  docs: [D('Design §4 Product and users', `${DESIGN}#4-product-and-users`)],
+  layout: { create: [0, 0], describe: [1, 0], generate: [2, 0], iterate: [3, 0], publish: [3, 1], live: [2, 1], lifecycle: [1, 1] },
+}, [
+  N('create', 'Create project', 'Step', 'Pick a data classification up front', {
+    about: 'The builder names the project and declares its data classification (Public, Internal, Confidential, PII / client data).',
+    key: 'Classification is declared once and enforced everywhere after: publish tier, column grants and audit all read it.' }),
+  N('describe', 'Describe in chat', 'Step', 'Plain language: "track vendor contracts"', {
+    about: 'The builder describes the app. The router model classifies the request and extracts a structured spec (entities, fields, pages).' }),
+  N('generate', 'Generate preview', 'Step', 'Template match, preview in seconds', {
+    about: 'Keystone matches a template and climbs the generation ladder only as far as needed. The preview updates live (HMR) as files change.',
+    facts: { 'p50 template paths': '< 10 s', 'p95 template paths': '< 30 s', 'p95 from scratch': '< 90 s' } }),
+  N('iterate', 'Iterate', 'Step', 'Chat or visual edit; every turn is a version', {
+    about: 'Each turn is a git commit, so any version can be restored. Visual edits use ts-morph AST transforms and need no model at all. The loop back to "Generate" repeats as often as needed.' }),
+  N('publish', 'Publish (T0–T3)', 'Step', 'Tier from classification + audience', {
+    about: 'OPA decides the tier from classification, audience and the entity spec. Higher tiers add approvals.',
+    sections: [{ h: 'Tiers', table: [['Tier', 'Gate'], ['T0 private', 'None'], ['T1 team', 'Automatic gates'], ['T2 BU / confidential', '+ owners + manager approval'], ['T3 PII / firm-wide', '+ security + data-protection sign-off']] }] }),
+  N('live', 'Live behind SSO', 'Step', 'Served on *.apps.keystone.corp, internal only', {
+    about: 'Published apps are served from the shared app host. Login, CSP and secrets come from the gateway, not from the app.' }),
+  N('lifecycle', 'Lifecycle', 'Step', 'Owners, upgrades, archive, eject', {
+    about: 'Every T2+ app has an owner and backup owner. Idle apps get flagged then archived; leavers hand over to their manager; engineers can eject.' }),
+], [['create', 'describe'], ['describe', 'generate'], ['generate', 'iterate'], ['iterate', 'publish', 'ready'], ['publish', 'live', 'gates pass'], ['live', 'lifecycle']]);
+
+// ===== 2. Builder platform =====
+const PLATFORM = N('platform', 'Builder platform', 'Concept', 'Gateway, builder UI and durable Temporal workflows', {
+  about: 'Every request is authenticated at the gateway. The builder UI starts one durable Temporal workflow per AI turn; progress streams back over SSE. Publish and lifecycle are workflows too.',
+  key: 'Temporal gives resume, retries, timers and multi-day approvals for free; a crashed worker resumes at the last completed step.',
+  sections: [{ h: 'One prompt → updated preview', steps: [
+    'User sends a chat message; BFF checks the OIDC session and quota (OPA).',
+    'BFF starts the AgentTurn workflow and returns 202 + an SSE stream.',
+    'Worker acquires a warm sandbox (or resumes one from git).',
+    'Router model classifies the request and selects files.',
+    'Coder model streams tool calls; each is validated, then applied as an activity.',
+    'Each step emits a progress event to Valkey → SSE → the preview hot-reloads.',
+    'Final tsc + lint + build check.',
+    'Git commit (prompt as message) + version row; workflow completes.'] }],
+  docs: [D('Design §5 Architecture', `${DESIGN}#5-architecture`), D('Request lifecycle', `${DESIGN}#request-lifecycle-one-prompt--updated-preview-durable`), D('ADR-0014 Temporal', 'docs/adr/0014-temporal-durable-workflows.md')],
+  layout: { gateway: [0, 0], bff: [1, 0], temporal: [2, 0], opa: [3, 0], valkey: [1, 1], pgplat: [2, 1], forgejo: [3, 1] },
+}, [
+  N('gateway', 'Envoy Gateway', 'Gateway', 'OIDC via Keycloak, CSP, ext_authz', {
+    build: 'oss', about: 'Front door for the builder, previews and every published app. Keycloak brokers login and federates to Entra ID, which stays the firm\'s identity provider.',
+    key: 'Apps contain no login code: no request reaches an app before OIDC succeeds.',
+    tech: [['Envoy Gateway (Gateway API)', 'Internal Load Balancer (AWS: internal NLB)'], ['Keycloak', 'Entra ID upstream (AWS: IAM Identity Center)']],
+    sections: [{ h: 'Enforces', list: ['OIDC login before any app or preview', 'Strict CSP: script-src \'self\'', 'Preview tokens via ext_authz', 'Per-app audience + schema header on the data API', 'Rate limits per app'] }] }),
+  N('bff', 'Builder UI + BFF', 'Service', 'Next.js + Monaco: chat, preview, code, history', {
+    build: 'custom', about: 'The builder experience for non-technical users: chat, live preview iframe, code view, version history. The BFF relays progress events over SSE and resumes from Last-Event-ID after a reconnect.',
+    tech: [['Next.js, Monaco', '—']] }),
+  N('temporal', 'Temporal workflows', 'Workflows', 'Agent turn, publish and lifecycle', {
+    build: 'custom', about: 'Temporal runs on CloudNativePG. The workflow and activity code is ours; the engine is open source.',
+    key: 'Job state and checkpoints live in Temporal event history, so the platform schema stays small.',
+    sections: [{ h: 'Workflows', table: [['Workflow', 'What it does'], ['AgentTurn', 'One prompt → validated tool calls → commit'], ['Publish', 'Build, gates, sign, approvals, migrate, switch route'], ['Lifecycle (schedules)', 'Inactivity flags, archive, owner handover']] },
+      { h: 'Free from the engine', list: ['Retries per activity (idempotent, keyed by op ID)', 'Per-user concurrency via task queues', 'Durable waits for approvals lasting days'] }],
+    tech: [['Temporal', 'on CloudNativePG']], docs: [D('ADR-0014', 'docs/adr/0014-temporal-durable-workflows.md')] }),
+  N('opa', 'OPA policies', 'Policy', 'Rego: tiers, approvals, quotas', {
+    build: 'custom', about: 'Tier and approval rules are versioned, unit-tested Rego, not if-statements in services. A T1 app can\'t add a PII field without moving to T2.',
+    tech: [['OPA + Gatekeeper', '—']], docs: [D('ADR-0006 Publish tiers', 'docs/adr/0006-publish-tiers.md')] }),
+  N('valkey', 'Valkey streams', 'Store', 'Progress events; replay by Last-Event-ID', {
+    build: 'oss', about: 'Workers write progress events to a Valkey stream per turn. A reconnecting browser sends Last-Event-ID and gets the events it missed.',
+    tech: [['Valkey (BSD)', '—']] }),
+  N('pgplat', 'Platform DB', 'Store', 'CloudNativePG: users, projects, versions', {
+    build: 'oss', about: 'Small platform schema; workflow state lives in Temporal.',
+    sections: [{ h: 'Data model', table: [['Entity', 'Key fields'], ['User', 'idp_subject, email'], ['Project', 'owner, backup owner, classification, tier, template_ref, git_repo'], ['Message', 'role, content, tool_calls, workflow_id'], ['Version', 'number, commit_sha'], ['Deployment', 'version, env, provenance_ref'], ['Template', 'id, version, registry_ref']] }],
+    tech: [['CloudNativePG, Barman backups + PITR', 'Premium SSD v2 (AWS: gp3 / io2 EBS)']] }),
+  N('forgejo', 'Forgejo', 'Store', 'One git repo per app; a commit per turn', {
+    build: 'oss', about: 'Every turn is a commit with the prompt as its message.',
+    key: 'Git makes template upgrades into merges, eject into a clone, and history tamper-evident.',
+    tech: [['Forgejo (GPL-3, unmodified)', '—']], docs: [D('ADR-0008 Git repo per app', 'docs/adr/0008-git-repo-per-app.md')] }),
+], [['gateway', 'bff', 'builder traffic'], ['bff', 'temporal', 'start workflow'], ['temporal', 'opa', 'policy'], ['temporal', 'valkey', 'progress'],
+    ['valkey', 'bff', 'SSE'], ['temporal', 'pgplat', 'state'], ['temporal', 'forgejo', 'commit']]);
+
+// ===== 3. AI engine =====
+const AI = N('ai', 'AI engine', 'Concept', 'Open-weight models on our own GPUs, behind LiteLLM', {
+  about: 'An open-weight router model and coder model run on vLLM + llm-d inside the stamp, behind LiteLLM. The agent loop is a Temporal workflow; the model can act only through six validated tools.',
+  key: 'Model choice is an eval decision, not a brand decision: weights are pinned by hash and swapped with a config change plus an eval run.',
+  sections: [
+    { h: 'Models', table: [['Job', 'Model', 'Serving'], ['Classify, extract spec, pick template, grade', 'Router (≈7–32B)', '1 GPU / replica'], ['Write and edit code', 'Coder (MoE, FP8)', '8 GPUs / replica'], ['After 2 failed fixes', 'Best-of-3 with the coder', 'Same fleet']] },
+    { h: 'Resilience', table: [['Failure', 'Response'], ['Replica dies', '2 replicas minimum; llm-d routes around'], ['Peak > capacity', 'Queue with honest ETA; rungs 1–2 skip the coder'], ['Bad model upgrade', 'Pinned weights; rollback is config'], ['Stamp down', 'Stamp-level DR']] }],
+  docs: [D('Design §6 Agent and LLM pipeline', `${DESIGN}#6-agent-and-llm-pipeline`), D('ADR-0012 Self-hosted LLM', 'docs/adr/0012-self-hosted-open-weight-llm.md')],
+  layout: { ladder: [0, 0], loop: [1, 0], litellm: [2, 0], fleet: [3, 0], tools: [1, 1], evals: [2, 1] },
+}, [
+  N('ladder', 'Generation ladder', 'Strategy', 'Stop at the cheapest rung that works', {
+    build: 'custom', about: 'Most internal asks fall into ~10 app types, so tested templates do most of the work and the model writes only the delta.',
+    key: 'The cheapest token is the one never generated. At 10× scale templates save 80 GPUs (~$4.2M/yr).',
+    docs: [D('Design §10 Generation ladder', `${DESIGN}#generation-ladder-stop-at-the-cheapest-rung-that-works`)],
+    layout: { router: [1.5, 0], r1: [0, 1], r2: [1, 1], r3: [2, 1], r4: [3, 1], check: [1.5, 2] },
+  }, [
+    N('router', 'Router: classify', 'Model step', 'Structured spec out, ~2k tokens in', { about: 'The router model classifies the prompt and extracts a JSON spec; embedding + tags find the template match.' }),
+    N('r1', 'Rung 1 · Instantiate', 'Rung', 'Fill template placeholders', { facts: { 'Code tokens': '≈ 0' }, about: 'Exact template match with parameters only. Works even with the coder fleet down.' }),
+    N('r2', 'Rung 2 · Generators', 'Rung', 'Model writes a spec; generators write code', { facts: { 'Output tokens': '≈ 3k' },
+      about: 'The model emits a small JSON spec; Plop recipes + ts-morph transforms turn it into files. ~80% of the code costs zero model tokens.',
+      sections: [{ h: 'Example', steps: ['"Vendor contract tracker with renewal dates and owner"', 'Router → {template: crud-admin, entities: [Contract…], pages: [list, detail, calendar]}', 'Generators instantiate @corp/tpl-crud-admin + entity/page code', 'Coder adds the custom bit in 1–2 edit_file calls'] }] }),
+    N('r3', 'Rung 3 · Model diff', 'Rung', 'edit_file on a few template files', { facts: { 'Output tokens': '≈ 5k' }, about: 'Template match with custom logic. The template\'s AI context card sits in the shared, prefix-cached part of the prompt.' }),
+    N('r4', 'Rung 4 · From scratch', 'Rung', 'Full agent loop on the base template', { facts: { 'Output tokens': '≈ 45k' }, about: 'No match. Popular from-scratch builds get harvested into new templates, so rung 4 shrinks over time.' }),
+    N('check', 'Build check', 'Gate', 'tsc + lint; deterministic fixes first', { about: 'Errors first go to eslint --fix and auto-import. Only then a model fix pass (errors + touched files only), capped at 2.' }),
+  ], [['router', 'r1', 'exact match'], ['router', 'r2', '+ entities'], ['router', 'r3', 'custom logic'], ['router', 'r4', 'no match'],
+      ['r1', 'check'], ['r2', 'check'], ['r3', 'check'], ['r4', 'check']]),
+  N('loop', 'Agent loop', 'Workflow', 'Temporal workflow; each tool call is an activity', {
+    build: 'custom', about: 'Rungs 3–4 run the agent loop. Every tool call is an activity with its own history, so retries and resumes are free.',
+    docs: [D('Agent loop', `${DESIGN}#agent-loop-a-temporal-workflow`)],
+    layout: { prompt: [0, 0], coder: [1, 0], apply: [2, 0], fail: [0, 1], final: [1, 1], commit: [2, 1] },
+  }, [
+    N('prompt', 'Build prompt', 'Step', 'Shared prefix + selected files', { about: 'Ordered most-shared first so the prefix cache hits.',
+      sections: [{ h: 'Prompt layers (order matters)', steps: ['Tool definitions (all users)', 'System prompt + @corp/ui docs + security rules (all users)', 'Template context card (all users of the template)', 'Project file summaries + selected files', 'Conversation tail', 'New user message (never cached)'] }],
+      key: 'Never put timestamps, user names or request IDs above layer 4: that silently busts the cache.' }),
+    N('coder', 'Coder stream', 'Model step', 'Emits tool calls, never raw shell or SQL', { about: 'Streams tool calls. After each applied call the loop returns here until the model ends its turn.' }),
+    N('apply', 'Validate + apply', 'Activity', 'Path, size, allowlist, spec semantics', { about: 'Every argument is validated server-side before the activity writes to the sandbox. Invalid calls go back to the model as errors.' }),
+    N('final', 'Final build check', 'Gate', 'tsc + lint + build', { about: 'Deterministic fixes first; up to 2 model fix passes; then the failure path.' }),
+    N('commit', 'Commit + version', 'Activity', 'Git commit with the prompt as message', { about: 'The commit is the durable snapshot; sandboxes can be thrown away and resumed from it.' }),
+    N('fail', 'Failure path', 'Fallback', 'User never sees a broken preview', {
+      key: 'Every real failure becomes an eval case, so it can\'t silently come back.',
+      sections: [{ h: 'Steps', steps: ['Silently roll back to the last green version', 'Best-of-3 escalation; keep the first that builds', 'Still failing: plain-language message + suggested rephrase', 'Failure queue: prompt + template + errors', 'CoE weekly triage → knowledge-file entry or template fix'] }] }),
+  ], [['prompt', 'coder', 'stream'], ['coder', 'apply', 'tool call'], ['coder', 'final', 'end turn'], ['final', 'commit', 'clean'], ['final', 'fail', 'still failing']]),
+  N('tools', 'Agent tools', 'Contract', 'Six OpenAI-compatible tools, args validated', {
+    build: 'custom', key: 'No shell, network, SQL or cross-project tool exists, so prompt injection has nothing dangerous to call.',
+    sections: [{ h: 'Tools', table: [['Tool', 'Purpose'], ['write_file / edit_file', 'Create or search-replace a file in /workspace'], ['delete_file', 'Remove a file'], ['add_dependency', 'Allowlist + semver check'], ['update_entity_spec', 'Data model changes, never SQL'], ['run_check', 'tsc + lint']] }],
+    docs: [D('contracts/agent-tools.json', 'contracts/agent-tools.json')] }),
+  N('litellm', 'LiteLLM', 'Gateway', 'One API, aliases, budgets, canaries', {
+    build: 'oss', about: 'OpenAI-compatible API with aliases keystone-coder and keystone-router, per-user and per-route budgets, queueing with ETA, and request logs to Langfuse.',
+    key: 'Swapping a model is a config change plus an eval run.', tech: [['LiteLLM (MIT core)', '—'], ['Langfuse', '—']] }),
+  N('fleet', 'vLLM + llm-d fleet', 'Serving', 'Coder + router on H100-class GPUs', {
+    build: 'oss', about: 'Model weights are safetensors only, scanned with ModelScan, pinned by hash and stored in Harbor.',
+    facts: { 'Year-1 GPUs': '18', 'Coder replica': '8 GPUs', 'Assumed throughput': '5,000 tok/s' },
+    tech: [['vLLM + llm-d, NVIDIA GPU Operator', 'ND H100 v5 (AWS: p5)']],
+    layout: { llmd: [1, 0], coderM: [0, 1], routerM: [1, 1], cache: [2, 1] },
+  }, [
+    N('llmd', 'llm-d router', 'Routing', 'Sends each request to its prefix-warm replica', { about: 'Requests go to the replica that already holds their prompt prefix in KV cache, so shared layers are prefilled once per replica, not once per request.' }),
+    N('coderM', 'Coder model', 'Model', 'Open-weight MoE, FP8, 8 GPUs / replica', { about: 'Chosen by bake-off on the eval suite; canaried at 5% before rollout. Minimum 2 replicas for HA.' }),
+    N('routerM', 'Router model', 'Model', 'Small open-weight, 1 GPU / replica', { about: 'Classify, extract spec, pick template, select files, write titles, grade evals.' }),
+    N('cache', 'Prefix cache', 'Mechanism', 'Skips prefill for shared prompt layers', { about: 'vLLM automatic prefix caching: a hit skips prefill, cutting GPU time and time to first token. Watch the hit rate on a dashboard.' }),
+  ], [['llmd', 'coderM'], ['llmd', 'routerM'], ['cache', 'llmd', 'KV reuse']]),
+  N('evals', 'Eval gate', 'Quality', 'promptfoo; merge blocked on regression', {
+    build: 'custom', about: '~200 sanitized real prompts across the template catalog. Runs on any change to prompts, templates, tools, model weights or serving config, nightly on idle GPUs.',
+    sections: [{ h: 'Scores', list: ['Build passes', 'Gates pass', 'Spec match (router-model grader)', 'Tokens per app', 'Latency'] }],
+    tech: [['promptfoo (MIT)', '—']], docs: [D('evals/promptfooconfig.yaml', 'evals/promptfooconfig.yaml')] }),
+], [['ladder', 'loop', 'rungs 3–4'], ['loop', 'litellm', 'completions'], ['litellm', 'fleet', 'routes'], ['loop', 'tools', 'tool calls'], ['evals', 'litellm', '5% canary']]);
+
+// ===== 4. Sandbox & preview =====
+const SANDBOX = N('sandbox', 'Sandbox & preview', 'Concept', 'Untrusted code in a microVM per project', {
+  about: 'Generated code runs in a Kata microVM per project, managed by kubernetes-sigs/agent-sandbox, with network egress to the internal registry only. The live preview is served on a separate domain.',
+  key: 'Treat generated code as untrusted code from an unknown author: own kernel, no secrets, no network except the registry.',
+  facts: { 'Peak concurrent': '~200', 'Warm pool': '~50', Limits: '2 vCPU · 4 GB', 'Idle timeout': '15 min', Nodes: '8–10' },
+  tech: [['agent-sandbox + Kata (Cloud Hypervisor)', 'Nested-virt Dv5/Ev5 (AWS: .metal)'], ['Cilium FQDN egress', 'VNet + NSG (AWS: VPC + SG)']],
+  docs: [D('Design §7 Sandbox and preview', `${DESIGN}#7-sandbox-and-preview`), D('ADR-0013', 'docs/adr/0013-agent-sandbox-kata.md')],
+  layout: { iface: [0, 0], sbx: [1, 0], egress: [2, 0], registry: [3, 0], preview: [1, 1] },
+}, [
+  N('iface', 'Sandbox interface', 'Contract', 'boot, exec (allowlisted), snapshot = commit', {
+    build: 'custom', about: 'A thin interface keeps the runtime swappable: self-hosted E2B (Firecracker) is the fallback if agent-sandbox falls short in the spike.',
+    sections: [{ h: 'Operations', list: ['boot / resume (SandboxClaim from the warm pool)', 'writeFile / readFile / deleteFile (inside /workspace only)', 'exec (allowlisted commands only)', 'previewUrl (signed, short-lived)', 'snapshot = git commit'] }],
+    docs: [D('contracts/sandbox.ts', 'contracts/sandbox.ts')] }),
+  N('sbx', 'Kata microVM', 'Runtime', 'One per project; warm pool + claims', {
+    build: 'oss', about: 'SandboxTemplate (pre-baked template image), SandboxWarmPool and SandboxClaim come from agent-sandbox, so we write no pool scheduler. Non-root, read-only rootfs except /workspace, seccomp.',
+    key: 'State is never lost: every turn is a commit, so resume = new sandbox + checkout.' }),
+  N('egress', 'Cilium egress', 'Network policy', 'DNS + registry FQDNs only', {
+    build: 'oss', sections: [{ h: 'Blocked', list: ['Internet', 'Cloud metadata IP 169.254.169.254', 'RFC1918 / corporate network', 'Other sandboxes', 'GPU and platform nodes'] }],
+    key: 'Proven with an attack script in the spike before any pilot user.' }),
+  N('registry', 'Internal registry', 'Supply chain', 'Verdaccio (npm) + Harbor (images)', {
+    build: 'oss', about: 'The only network destination a sandbox can reach. See Trust & supply chain for the ingest pipeline.' }),
+  N('preview', 'Preview route', 'Gateway', 'Separate domain, 60 s signed token', {
+    about: 'Preview lives on *.keystone-preview.net, a separate registrable domain, so preview JavaScript can never read platform or SSO cookies.',
+    sections: [{ h: 'Flow', steps: ['UI asks the BFF for a preview URL', 'BFF checks session + project RBAC', 'Returns p-{project}.keystone-preview.net/?t=<60 s token>', 'iframe (sandbox attr) loads it; Envoy ext_authz checks the token → preview-only cookie', 'Envoy routes to the project\'s sandbox; Vite + HMR websocket'] }] }),
+], [['iface', 'sbx', 'boot · exec'], ['sbx', 'egress', 'all traffic'], ['egress', 'registry', 'allowed'], ['preview', 'sbx', 'HMR via gateway']]);
+
+// ===== 5. App data service =====
+const DATA = N('data', 'App data service', 'Concept', 'PostgREST over a schema per app, from a spec', {
+  about: 'Internal tools need stored data and login. Generated apps get both from the platform: PostgREST over a schema per app and environment, configured by our spec compiler.',
+  key: 'The LLM never writes SQL and generated code holds no database credentials. Access rules are compiled from the spec, not trusted.',
+  facts: { 'Schemas / cluster': '~500', Environments: 'dev + prod', SLO: '99.9%' },
+  tech: [['PostgREST (MIT), postgrest-js', '—'], ['CloudNativePG', 'Premium SSD v2 (AWS: EBS)'], ['Atlas Community', '—']],
+  docs: [D('Design §8 App data service', `${DESIGN}#8-app-data-service`), D('OpenAPI example', 'contracts/data-service.openapi.yaml'), D('ADR-0004', 'docs/adr/0004-shared-data-service.md'), D('ADR-0005', 'docs/adr/0005-spec-driven-migrations.md')],
+  layout: { spec: [0, 0], compiler: [1, 0], atlas: [2, 0], client: [1, 1], postgrest: [2, 1], pg: [3, 1] },
+}, [
+  N('spec', 'Entity spec', 'Contract', 'Entities, fields, classification, access', {
+    build: 'custom', about: 'JSON Schema contract. Every field carries a classification; fields have stable IDs so renames are detected, not treated as drop + add.',
+    docs: [D('contracts/entity-spec.schema.json', 'contracts/entity-spec.schema.json')] }),
+  N('compiler', 'Spec compiler', 'Compiler', 'Spec → schema, RLS, grants, config', {
+    build: 'custom', about: 'Small custom compiler. Produces tables, column grants, RLS policies WITH CHECK, owner defaults, PostgREST config and Atlas desired state, plus generator input for UI and typed client.',
+    sections: [{ h: 'Rejects', list: ['ownerField that isn\'t a user field of the same entity', 'Rules naming an undeclared role', 'Owner fields writable by the client'] }],
+    key: 'Widening access is destructive: classification downgrades or broader read/write rules need confirmation, and re-approval at T2+.' }),
+  N('atlas', 'Atlas migrations', 'Migrations', 'Diff desired vs live; flags destructive', {
+    build: 'oss', sections: [
+      { h: 'Change types', table: [['Change', 'Handling'], ['Additive (new field / entity)', 'Dev now; prod automatically on publish'], ['Destructive (drop, rename, type, downgrade, widening)', 'Plain-English impact → confirm → backup → apply on publish']] },
+      { h: 'Example impact', text: '"Deletes Owner for 1,240 records." Dropped data is soft-kept 30 days.' }],
+    tech: [['Atlas Community (fallback: pg-schema-diff)', '—']] }),
+  N('client', '@corp/data-client', 'Library', 'postgrest-js wrapper; no DB credentials', {
+    build: 'custom', about: 'The only way generated code reaches data. Attaches the user\'s token; never holds credentials.' }),
+  N('postgrest', 'PostgREST', 'API', 'REST per schema; four layers of isolation', {
+    build: 'oss', about: 'GET /Contract?renewalDate=lt.2027-01-31&order=renewalDate.desc. Column names are checked against the schema cache and values are bound, so filter and sort injection is closed by construction.',
+    key: 'A token for app A can\'t read app B, even if three of the four layers fail.',
+    layout: { route: [0, 0], prst: [1, 0], role: [2, 0], rls: [3, 0] },
+  }, [
+    N('route', 'Envoy route', 'Layer 1', 'Requires aud = this app; sets schema', { about: 'Each app is its own Keycloak client (aud = app ID). The route strips any client-supplied Accept-Profile / Content-Profile header and sets the schema itself.' }),
+    N('prst', 'PostgREST checks', 'Layer 2', 'Verifies JWT; db-pre-request aud ↔ schema', { about: 'Rejects any token whose audience doesn\'t match the requested schema, then switches to the app role.' }),
+    N('role', 'App role grants', 'Layer 3', 'Role granted its own schemas only', { about: 'app_x_user can\'t even see other apps\' schemas. Columns above a role\'s clearance are not granted at all.' }),
+    N('rls', 'RLS policies', 'Layer 4', 'Rows per user; WITH CHECK on writes', { about: 'e.g. owner = request.jwt.claims->>\'sub\'. WITH CHECK means a written row must still satisfy the rule.' }),
+  ], [['route', 'prst', 'JWT'], ['prst', 'role', 'SET ROLE'], ['role', 'rls', 'query']]),
+  N('pg', 'CloudNativePG', 'Store', 'Schema per app × env; dev never touches prod', {
+    build: 'oss', about: 'app_x_dev holds model-generated sample data for preview; app_x_prod holds live data. Separate clusters from the platform DB.',
+    sections: [{ h: 'Operations', list: ['Streaming replicas, WAL archive to Ceph (Barman), PITR', 'Per-app logical export for archive and eject', 'Quotas: Envoy rate limits + statement timeouts'] }] }),
+], [['spec', 'compiler', 'validate'], ['compiler', 'atlas', 'desired schema'], ['atlas', 'pg', 'migration plan'], ['compiler', 'postgrest', 'config reload'],
+    ['client', 'postgrest', 'REST + JWT'], ['postgrest', 'pg', 'SET ROLE + RLS']]);
+
+// ===== 6. Publish & lifecycle =====
+const PUBLISH = N('publish', 'Publish & lifecycle', 'Concept', 'Tiered, signed, instantly reversible', {
+  about: 'Publishing is a Temporal workflow: rebuild from source in a clean pod, run the gates, sign, wait for approvals if the tier needs them, migrate prod, then switch the route atomically.',
+  key: 'Never ship from the dev sandbox. Rollback = point the route back to v(N-1), instantly.',
+  docs: [D('Design §11 Publish and lifecycle', `${DESIGN}#11-publish-and-app-lifecycle`), D('ADR-0007 Shared app host', 'docs/adr/0007-shared-app-host.md')],
+  layout: { tiers: [0, 0], pipeline: [1, 0], host: [2, 0], eject: [1, 1], lifecycle: [2, 1] },
+}, [
+  N('tiers', 'Publish tiers', 'Policy', 'T0–T3 decided by OPA', {
+    build: 'custom', sections: [{ h: 'Tiers', table: [['Tier', 'When', 'Gate'], ['T0', 'Private to the builder', 'None'], ['T1', 'Own team; Public / Internal data', 'Automatic gates'], ['T2', 'BU-wide or Confidential', '+ owner, backup owner, manager approval'], ['T3', 'Client data, PII or firm-wide', '+ security / CoE review + data-protection sign-off']] }] }),
+  N('pipeline', 'Publish workflow', 'Workflow', 'Build, gate, sign, approve, migrate, switch', {
+    build: 'custom', about: 'One Temporal workflow; approvals can wait for days without holding anything.',
+    layout: { s1: [0, 0], s2: [1, 0], s3: [2, 0], s4: [3, 0], s5: [3, 1], s6: [2, 1], s7: [1, 1], s8: [0, 1] },
+  }, [
+    N('s1', 'Resolve tier', 'Step 1', 'OPA: classification + audience + spec', {}),
+    N('s2', 'Clean build', 'Step 2', 'Tekton: Forgejo commit + lockfile', { about: 'npm ci --ignore-scripts and vite build in a clean Kata pod, never the dev sandbox image.' }),
+    N('s3', 'Security gates', 'Step 3', 'Semgrep, gitleaks, SBOM, allowlist, CSP', { about: 'Any failure goes back to the agent self-fix loop.' }),
+    N('s4', 'Sign', 'Step 4', 'Tekton Chains: cosign + SLSA provenance', { about: 'The gateway serves only verified versions.' }),
+    N('s5', 'Approvals', 'Step 5 · T2/T3', 'Waits durably for hours or days', { about: 'Approvers see the diff, scan report and data impact. Approval arrives as a workflow signal.' }),
+    N('s6', 'Migrate prod', 'Step 6', 'Atlas applies the confirmed migration', { about: 'Backup first for destructive changes.' }),
+    N('s7', 'Upload', 'Step 7', 'Ceph RGW: apps/x/vN/', { about: 'Old version folders are kept, which is what makes rollback instant.' }),
+    N('s8', 'Switch route', 'Step 8', 'HTTPRoute → vN, atomic; audit event', { about: 'Rollback is the same operation pointing at v(N-1).' }),
+  ], [['s1', 's2'], ['s2', 's3'], ['s3', 's4'], ['s4', 's5'], ['s5', 's6', 'approved'], ['s6', 's7'], ['s7', 's8']]),
+  N('host', 'Shared app host', 'Hosting', 'Ceph RGW behind Envoy, one host for 5k apps', {
+    build: 'oss', sections: [{ h: 'Every app gets', list: ['OIDC login before any request', 'Strict CSP at the gateway', 'Secrets from OpenBao at the edge, never in the bundle', 'Private network only; external exposure is an exception'] }],
+    tech: [['Rook-Ceph RGW (S3 API) + Envoy Gateway', 'Managed disks (AWS: EBS)']] }),
+  N('lifecycle', 'Lifecycle', 'Workflow', 'Temporal schedules: flag, archive, handover', {
+    build: 'custom', key: 'Ownerless apps are the year-2 problem of every citizen-developer platform, so lifecycle is designed in from day one.',
+    sections: [{ h: 'Transitions', steps: ['Draft → Published via tier gates', 'Published → Flagged after 90 days without traffic', 'Flagged → Archived after 180 days unless the owner confirms', 'Owner leaves (IdP leaver event) → Handover → manager accepts or archives', 'Template fixes arrive as merge requests; critical security fixes auto-apply to T2+'] }] }),
+  N('eject', 'Eject', 'Exit', 'One-way into the normal SDLC', {
+    about: 'An engineer clones the repo into the firm\'s normal SDLC. Keystone marks the app read-only with a pointer; it may keep using PostgREST as a registered client.',
+    key: 'One-way on purpose: off-platform edits would break every platform guarantee.' }),
+], [['tiers', 'pipeline', 'gate set'], ['pipeline', 'host', 'signed vN'], ['host', 'lifecycle', 'usage · owners'], ['lifecycle', 'eject', 'engineer']]);
+
+// ===== 7. Trust & supply chain =====
+const TRUST = N('trust', 'Trust & supply chain', 'Concept', '16 attack vectors, each with a platform control', {
+  about: 'The user is trusted; the model is not. It can be steered by prompt injection, it invents package names and copies insecure patterns. Every control assumes generated code is hostile.',
+  key: 'A wrong LLM output stays a quality problem and never becomes a security incident.',
+  docs: [D('Design §9 Security', `${DESIGN}#9-security-containing-the-attack-vectors`), D('Threat model (STRIDE)', 'docs/threat-model.md')],
+  layout: { boundaries: [0, 0], vectors: [1, 0], supply: [2, 0], gates: [3, 0], secrets: [1, 1], audit: [3, 1] },
+}, [
+  N('boundaries', 'Trust boundaries', 'Model', 'Five zones; what may cross each', {
+    sections: [{ h: 'Zones', table: [['Zone', 'Crossing rule'], ['Corporate (users, platform, vault, audit)', 'SSO + MFA via Keycloak'], ['Model boundary (in-cluster)', 'Prompts in (no secrets), tool calls out'], ['Untrusted (sandboxes)', 'Files in; egress to registry only'], ['Supply chain (registries)', 'Allowlisted, scanned, quarantined'], ['Publish (builder, host)', 'Source + lockfile in; signed artifact out']] }] }),
+  N('vectors', 'Attack vectors', 'Analysis', '16 vectors → controls', {
+    sections: [{ h: 'Vectors and controls', table: [['Vector', 'Key control'],
+      ['Malicious package', 'Verdaccio only, allowlist, 14-day quarantine, --ignore-scripts'], ['Slopsquatting', 'add_dependency allowlist; semver only'],
+      ['CDN script injection', 'Lint + CSP script-src \'self\''], ['Sandbox escape', 'Kata microVM, own kernel'], ['Exfiltration / SSRF', 'Cilium default-deny egress'],
+      ['Prompt injection', 'No dangerous tools; no secrets in context'], ['Secrets leakage', 'OpenBao at runtime; gitleaks'], ['Vulnerable code', 'Semgrep gate; RLS; gateway login'],
+      ['Preview hijack', 'Separate domain, 60 s tokens'], ['Tampered build', 'Clean rebuild, Chains signing'], ['LLM data governance', 'Eliminated: models in-cluster'],
+      ['Access control', 'Keycloak → Entra, RBAC per project'], ['Cost DoS', 'LiteLLM budgets, concurrency limits'], ['Non-repudiation', 'Audit log → SOC'],
+      ['Poisoned weights', 'safetensors, ModelScan, hash pin'], ['Unpatched components', 'Argo CD + Renovate, Trivy, patch window']] }],
+    docs: [D('Attack vectors table', `${DESIGN}#attack-vectors-and-controls`)] }),
+  N('supply', 'Supply chain', 'Pipeline', 'Packages and model weights, vetted on ingest', {
+    build: 'oss', key: 'The registry covers typosquats, slopsquatting and compromised releases; it is paired with network deny and build gates for what it can\'t cover.',
+    layout: { npm: [0, 0], ingest: [1, 0], quarantine: [2, 0], scan: [3, 0], allow: [3, 1], reg: [2, 1], hub: [0, 2], modelscan: [1, 2], harbor: [2, 2] },
+  }, [
+    N('npm', 'Public npm', 'Source', 'Proxied, pull only', {}),
+    N('ingest', 'Verdaccio ingest', 'Step', 'Single entry point for packages', {}),
+    N('quarantine', '14-day quarantine', 'Step', 'New versions wait before use', { about: 'Most compromised releases are caught by the community within days.' }),
+    N('scan', 'OSV + GuardDog', 'Step', 'Known vulns + malware heuristics', { about: 'Failures are blocked with an alert; allowlisted packages are re-scanned continuously.' }),
+    N('allow', 'Curated allowlist', 'Step', 'Not listed → security review', {}),
+    N('reg', 'Internal registry', 'Store', 'Plus signed @corp/ui, @corp/data-client', {}),
+    N('hub', 'Model hub', 'Source', 'safetensors only, no pickle', {}),
+    N('modelscan', 'ModelScan + pin', 'Step', 'Scan, licence review, hash pin', {}),
+    N('harbor', 'Harbor', 'Store', 'Images, template images, weights', { about: 'Trivy scans images; weights are OCI artifacts.' }),
+  ], [['npm', 'ingest'], ['ingest', 'quarantine'], ['quarantine', 'scan', '> 14 days'], ['scan', 'allow', 'pass'], ['allow', 'reg', 'listed'], ['hub', 'modelscan'], ['modelscan', 'harbor', 'pass']]),
+  N('gates', 'Publish gates', 'Gate', 'Semgrep, gitleaks, SBOM, lint, CSP', {
+    build: 'oss', tech: [['Semgrep CE, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft / Grype', '—'], ['Tekton Pipelines + Chains, cosign', '—']] }),
+  N('secrets', 'OpenBao secrets', 'Store', 'Runtime injection into published apps only', {
+    build: 'oss', about: 'Secrets never enter the sandbox, prompts or code. Apps reference env.X; External Secrets injects at runtime.',
+    tech: [['OpenBao + External Secrets Operator', 'Unseal via HSM (optional: Key Vault / AWS KMS)']] }),
+  N('audit', 'Audit → SOC', 'Store', 'Every prompt, tool call, publish', {
+    build: 'oss', about: 'Prompts, tool calls, dependencies added, versions, publishes and approvals go to OpenSearch Security Analytics, forwarded to the firm\'s SOC.' }),
+], [['supply', 'gates', 'vetted deps'], ['gates', 'audit', 'results']]);
+
+// ===== 8. Cost, ops & rollout =====
+const OPS = N('ops', 'Cost, ops & rollout', 'Concept', 'GPU economics, SLOs, stamps, phases, team', {
+  about: 'Fully open source, including the LLM, trades money and people for sovereignty. This plane holds the numbers that justify it and the plan to roll it out.',
+  key: 'Year 1 costs ~$0.95M of GPUs vs ~$0.17M on a per-token API: the price of no third-party processor. Templates keep 10× scale affordable.',
+  sections: [{ h: 'The trade-off', table: [['We gain', 'We pay'], ['Full sovereignty, air-gappable', '~$0.95M/yr GPUs in year 1'], ['Portability: Azure, AWS or on-prem', '+3–4 engineers for stateful systems'], ['Pinned, auditable models', 'Open-weight quality risk'], ['Idle GPUs run evals for free', 'H100-class quota per region']] }],
+  docs: [D('Design §0 Summary', `${DESIGN}#0-summary`), D('ADR-0011 Open source first', 'docs/adr/0011-open-source-first-stack.md')],
+  layout: { stamps: [0, 0], slo: [1, 0], levers: [2, 0], cost: [3, 0], rollout: [0, 1], team: [1, 1], risks: [2, 1] },
+}, [
+  N('stamps', 'Deployment stamps', 'Topology', 'One self-contained stack per geography', {
+    about: 'A stamp is the whole stack including the GPU fleet and weights, in one region. Apps, data, prompts and models never cross stamps. A thin global directory maps users to their home stamp.',
+    key: 'Because the LLM lives inside the stamp, DR is a whole-stamp decision: warm standby in a paired region (Postgres replicas + Ceph multisite).',
+    docs: [D('ADR-0010', 'docs/adr/0010-deployment-stamps.md')] }),
+  N('slo', 'SLOs & telemetry', 'Operations', 'OpenTelemetry → Jaeger, Prometheus, Grafana', {
+    sections: [{ h: 'SLOs', table: [['SLI', 'Target'], ['First preview, rungs 1–2', 'p50 < 10 s, p95 < 30 s'], ['First preview, rung 4', 'p95 < 90 s'], ['Generation success', '≥ 90%'], ['Builder availability', '99.5%'], ['Published apps', '99.9%'], ['Coder peak utilisation', 'alert > 70%'], ['GPU-seconds per app', 'alert > 2× model']] }],
+    tech: [['OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse', '—']], docs: [D('Design §12', `${DESIGN}#12-observability-and-slos`)] }),
+  N('levers', 'Cost levers', 'Strategy', 'Eleven levers, ranked for a GPU world', {
+    sections: [{ h: 'Top levers', steps: ['Template-first + generators (rungs 1–2)', 'Diff edits, never full rewrites (edits ≈ 80% of turns)', 'Prefix caching + llm-d cache-aware routing', 'Context selection: summaries, not full files', 'Router model for everything that isn\'t code', 'FP8 + speculative decoding (must pass evals)', 'No-model paths: visual edits, undo, renames', 'Deterministic fixes before the model'] }] }),
+  N('cost', 'GPU cost model', 'Numbers', '18 GPUs year 1; templates save 80 at 10×', {
+    facts: { 'Year 1': '18 GPUs · $0.95M', '10×, templates': '58 GPUs · $3.0M', '10×, no templates': '138 GPUs · $7.3M', 'Per-token API, yr 1': '$0.17M' },
+    key: 'Year-1 cost is the HA floor (2 coder replicas), not load. Break-even with an API at 10× needs ~11,500 tok/s per replica.',
+    sections: [{ h: 'Assumptions', list: ['~16k turns/day, 15% in the peak hour', '1.5× headroom, 2 replicas minimum', '$6 per GPU-hour reserved', 'Coder replica = 8 GPUs at 5,000 output tok/s (benchmarked in the spike)'] }],
+    docs: [D('cost-model/cost_model.py', 'cost-model/cost_model.py'), D('Design §10 Fleet size', `${DESIGN}#fleet-size-and-annual-cost`)] }),
+  N('rollout', 'Rollout phases', 'Plan', 'Gated on exit criteria, not dates', {
+    key: 'The spike answers the four biggest risks before any user sees Keystone.',
+    docs: [D('Design §13', `${DESIGN}#13-rollout-team-and-phasing`)],
+    layout: { spike: [0, 0], pilot: [1, 0], expand: [2, 0], firm: [3, 0], later: [3, 1] },
+  }, [
+    N('spike', 'Spike', '~4 weeks', 'De-risk before users', { sections: [{ h: 'Answers', list: ['Kata + Cilium egress lockdown', 'PostgREST + RLS under a pen test', 'Open-weight model bake-off on the eval suite', 'vLLM throughput per replica'] }] }),
+    N('pilot', 'Pilot', '~3 months', '1 BU, ~200 builders, T0–T1', { about: '5 templates.', sections: [{ h: 'Exit', list: ['≥ 85% generation success', 'GPU-s per app within the model', 'Zero gate escapes'] }] }),
+    N('expand', 'Expand', '~3 months', '3–4 BUs, T2, owner lifecycle', { about: '10 templates.', sections: [{ h: 'Exit', list: ['≥ 90% success', 'SLOs met for 4 weeks', 'Lifecycle exercised'] }] }),
+    N('firm', 'Firm-wide', 'Phase 3', 'One stamp, T3 with security sign-off', { about: 'Template harvesting runs continuously.' }),
+    N('later', 'Later', 'Roadmap', 'EU/APAC stamps, connectors, functions', { about: 'Multiplayer editing and two-way sync only if demand proves it.' }),
+  ], [['spike', 'pilot'], ['pilot', 'expand', '≥85% success'], ['expand', 'firm', '≥90%, SLOs'], ['firm', 'later']]),
+  N('team', 'Team ~12 + CoE', 'People', 'Includes +4 for running the OSS stack', {
+    sections: [{ h: 'Roles', table: [['Role', 'Count', 'Owns'], ['Platform / backend', '2', 'BFF, workflows, spec compiler, tools'], ['Sandbox / Kubernetes', '2', 'agent-sandbox, Kata, Cilium, Envoy, GitOps'], ['Data platform / SRE', '2', 'Postgres, Ceph, OpenBao, Keycloak, DR'], ['ML infrastructure', '2', 'vLLM, llm-d, LiteLLM, GPUs, bake-offs'], ['AI / eval', '1', 'Prompts, routing, promptfoo, Langfuse'], ['Security', '1', 'Threat model, gates, registry, OPA'], ['Product design', '1', 'Builder UX'], ['CoE curators', '2', 'Templates, failure triage']] }] }),
+  N('risks', 'Top risks', 'Risks', 'Model quality, GPUs, throughput, ops load', {
+    sections: [{ h: 'Risk → mitigation', table: [['Risk', 'Mitigation'], ['Open-weight coder quality', 'Bake-off, template-first, best-of-3, swappable'], ['GPU supply', 'Reserve before pilot; FP8, speculative decoding'], ['vLLM below 5k tok/s', 'Benchmark in spike; rerun cost model'], ['Stateful ops burden', 'Mature operators, GitOps, quarterly restore tests'], ['agent-sandbox maturity', 'Thin interface; E2B fallback'], ['RLS / compiler bug', 'Generated policies, property tests, pen test'], ['Licences (AGPL, GPL)', 'Unmodified use; permissive swaps']] }],
+    docs: [D('Design §14', `${DESIGN}#14-risks-and-open-questions`)] }),
+], [['levers', 'cost', 'fewer GPUs']]);
+
+// ===== Root =====
+const ROOT = N('keystone', 'Keystone', 'System', 'Internal AI app builder for the firm', {
+  about: 'Staff describe an internal tool in chat. Keystone generates a React app, previews it live, and publishes it behind SSO through governed tiers. Fully open source, including the LLM, on our own GPUs.',
+  key: 'The platform guarantees what the LLM can\'t be trusted to get right.',
+  facts: { Builders: '~20k', 'Daily active': '~2k', 'Peak sessions': '~200', 'Published apps': '~5k', 'AI turns / day': '~16k', Headroom: '10×' },
+  sections: [
+    { h: 'Guaranteed by the platform, not by generated code', table: [['Concern', 'Guarantee'], ['Login', 'Envoy Gateway OIDC (Keycloak → Entra ID)'], ['Data access', 'PostgREST + RLS compiled from the spec'], ['Schema changes', 'Spec compiler + Atlas; LLM never writes SQL'], ['Secrets', 'OpenBao at runtime; never in code or prompts'], ['Dependencies', 'Allowlisted Verdaccio only'], ['Untrusted code', 'Kata microVM, registry-only egress'], ['Sovereignty', 'Open-weight models on our GPUs']] },
+    { h: 'Design principles', steps: ['The model is untrusted, and so is the builder\'s judgment about code.', 'The cheapest token is the one never generated.', 'Templates do four jobs: cost, quality, resilience, model hedge.', 'Open source end to end; build only the product.', 'Measured gates, not dates.'] }],
+  docs: [D('README', 'README.md'), D('Full design', DESIGN), D('ADR index', 'docs/adr/README.md')],
+  layout: { people: [0, 0], platform: [1, 0], ai: [2, 0], sandbox: [3, 0], ops: [0, 1], data: [1, 1], publish: [2, 1], trust: [3, 1] },
+}, [PEOPLE, PLATFORM, AI, SANDBOX, OPS, DATA, PUBLISH, TRUST], [
+  ['people', 'platform', 'prompt · SSO'], ['platform', 'ai', 'no secrets'], ['ai', 'sandbox', 'tool calls'],
+  ['platform', 'data', 'spec → schema'], ['platform', 'publish', 'publish vN'], ['publish', 'data', 'migrate prod'],
+  ['sandbox', 'trust', 'registry-only egress'], ['publish', 'trust', 'gates · signing'],
+]);
+
+// colour each subtree by its top-level concept
+(function paint(n, c) { n.color = c || COLORS[n.id] || 'var(--accent)'; n.children.forEach(k => paint(k, c || COLORS[k.id])); })(ROOT);
+
+// ---------- Layout ----------
+const W = 240, H = 132, GX = 125, GY = 90;
+function layout(level) {
+  const kids = level.children, n = kids.length;
+  const cols = n <= 3 ? n : Math.ceil(n / 2);
+  kids.forEach((k, i) => {
+    const r = Math.floor(i / cols), c = i % cols, rowCount = Math.min(cols, n - r * cols);
+    const offset = (cols - rowCount) * (W + GX) / 2;     // centre a short last row
+    const [pc, pr] = (level.o.layout && level.o.layout[k.id]) || [c + offset / (W + GX), r];  // optional hand placement: o.layout {id: [col,row]}
+    k.x = pc * (W + GX); k.y = pr * (H + GY);
+  });
+  const xs = kids.map(k => k.x), ys = kids.map(k => k.y);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  return { x: x0, y: y0, w: Math.max(...xs) - x0 + W, h: Math.max(...ys) - y0 + H };
+}
+
+// ---------- State ----------
+const svg = document.querySelector('svg'), scene = document.getElementById('scene');
+const aside = document.querySelector('aside'), crumbs = document.querySelector('nav.crumbs');
+const upBtn = document.querySelector('.up');
+let path = [ROOT], selected = null, busy = false, vb = { x: 0, y: 0, w: 100, h: 100 };
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const current = () => path[path.length - 1];
+
+function fit(b) {                       // pad a box and match the stage aspect ratio
+  const pad = 90, r = svg.clientWidth / svg.clientHeight || 1.6;
+  let w = b.w + pad * 2, h = b.h + pad * 2 + 60;
+  if (w / h > r) h = w / r; else w = h * r;
+  return { x: b.x + b.w / 2 - w / 2, y: b.y + b.h / 2 - h / 2 + 20, w, h };
+}
+const setVB = v => { vb = v; svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`); };
+const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const clamp = v => Math.max(0, Math.min(1, v));
+// Camera move with geometric scale: constant zoom speed, and the zoom point stays put on screen.
+function camAt(a, b, e) {
+  const w = a.w * Math.pow(b.w / a.w, e), h = a.h * Math.pow(b.h / a.h, e);
+  const f = Math.abs(a.w - b.w) < 1e-6 ? e : (a.w - w) / (a.w - b.w);
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, w, h };
+}
+const SLOW = +new URLSearchParams(location.search).get('slow') || 1;   // ?slow=5 to study the motion
+function animate(ms, frame) {           // frame(t linear 0..1, e eased 0..1)
+  ms *= SLOW;
+  return new Promise(res => {
+    if (reduced) { frame(1, 1); return res(); }
+    const t0 = performance.now();
+    (function step(now) {
+      const t = Math.min(1, (now - t0) / ms); frame(t, ease(t));
+      t < 1 ? requestAnimationFrame(step) : res();
+    })(t0);
+  });
+}
+
+// ---------- Render ----------
+const el = (tag, attrs = {}, parent) => {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  parent && parent.appendChild(e); return e;
+};
+function edgePath(a, b) {
+  const ax = a.x + W / 2, ay = a.y + H / 2, bx = b.x + W / 2, by = b.y + H / 2;
+  if (Math.abs(by - ay) < H / 2) {            // same row: route sideways, otherwise up/down
+    const s = Math.sign(bx - ax) || 1, x1 = ax + s * W / 2, x2 = bx - s * W / 2, m = (x1 + x2) / 2;
+    return { d: `M${x1},${ay} C${m},${ay} ${m},${by} ${x2},${by}`, lx: m, ly: (ay + by) / 2 };
+  }
+  const s = Math.sign(by - ay), y1 = ay + s * H / 2, y2 = by - s * H / 2, m = (y1 + y2) / 2;
+  return { d: `M${ax},${y1} C${ax},${m} ${bx},${m} ${bx},${y2}`, lx: (ax + bx) / 2, ly: m };
+}
+function wrap(text, max) {
+  const words = text.split(' '), lines = [''];
+  for (const w of words) { if ((lines.at(-1) + ' ' + w).trim().length > max) lines.push(w); else lines[lines.length - 1] = (lines.at(-1) + ' ' + w).trim(); }
+  return lines.slice(0, 2).map((l, i, a) => i === 1 && lines.length > 2 ? l + '…' : l);
+}
+
+// Draw one level's nodes and edges into a group; returns its bounds. Non-interactive copies are used as the
+// "preview" drawn inside a box while zooming, so the two levels share one picture and nothing has to cut.
+function drawLevel(lvl, into, interactive = true) {
+  const bounds = layout(lvl);
+  const byId = Object.fromEntries(lvl.children.map(k => [k.id, k]));
+  const eg = el('g', {}, into), ng = el('g', {}, into);
+  lvl.edges.forEach(e => {
+    const p = edgePath(byId[e.from], byId[e.to]);
+    const g = el('g', { class: 'edge', 'data-from': e.from, 'data-to': e.to }, eg);
+    el('path', { d: p.d, 'marker-end': 'url(#arrow)' }, g);
+    el('text', { x: p.lx, y: p.ly - 6, 'text-anchor': 'middle' }, g).textContent = e.label;
+  });
+  lvl.children.forEach(k => {
+    const g = el('g', { class: 'node', 'data-id': k.id, style: `--c:${k.color}`, transform: `translate(${k.x},${k.y})` }, ng);
+    const expand = k.children.length > 0;
+    g.classList.add(expand ? 'expand' : 'leaf');
+    if (expand) {                                       // two cards peeking out behind = "there is more inside"
+      const st = el('g', { class: 'stack' }, g);
+      el('rect', { width: W, height: H, rx: 12, x: 14, y: 14, opacity: .5 }, st);
+      el('rect', { width: W, height: H, rx: 12, x: 7, y: 7 }, st);
+    }
+    el('rect', { class: 'card', width: W, height: H, rx: 12 }, g);
+    const body = el('g', { class: 'body' }, g);         // everything on the card except the card itself
+    el('rect', { class: 'bar', width: 5, height: H - 24, x: 0, y: 12, rx: 2 }, body);
+    el('text', { class: 'kind', x: 20, y: 28 }, body).textContent = k.kind;
+    if (k.o.build) el('circle', { class: `dot ${k.o.build}`, cx: W - 20, cy: 24, r: 5 }, body);  // ● custom  ○ open source
+    el('text', { class: 'title', x: 20, y: 54 }, body).textContent = k.label;
+    wrap(k.summary, 34).forEach((l, i) => el('text', { class: 'sum', x: 20, y: 78 + i * 17 }, body).textContent = l);
+    if (expand) {
+      const label = `${k.children.length} inside  ›`;
+      el('rect', { class: 'pillbg', x: 14, y: H - 32, width: label.length * 7.2 + 16, height: 22, rx: 11 }, body);
+      el('text', { class: 'badge', x: 22, y: H - 16 }, body).textContent = label;
+    } else {
+      el('text', { class: 'badge', x: 20, y: H - 16 }, body).textContent = 'details only  ⓘ';
+    }
+    if (!interactive) return;
+    g.setAttribute('tabindex', 0); g.setAttribute('role', 'button');
+    g.setAttribute('aria-label', `${k.label}, ${k.kind}. ${k.summary}${expand ? ` Contains ${k.children.length}. Press Enter to open.` : ''}`);
+    el('title', {}, g).textContent = expand ? `Open ${k.label} (${k.children.length} inside)` : `${k.label}: no further levels, click for details`;
+    g.addEventListener('click', () => open(k));
+    g.addEventListener('keydown', ev => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(k); } });
+    g.addEventListener('mouseenter', () => trace(k.id));
+    g.addEventListener('mouseleave', () => trace(selected && selected.id));
+    g.addEventListener('focus', () => { trace(k.id); panel(k); });
+  });
+  return bounds;
+}
+
+function render() {
+  const lvl = current();
+  scene.innerHTML = ''; scene.style.opacity = 1;
+  const bounds = drawLevel(lvl, scene);
+  // header bits
+  const t = document.querySelector('.level-title');
+  t.querySelector('.k').textContent = path.length === 1 ? 'Overview' : `Inside · ${lvl.kind}`;
+  t.querySelector('.t').textContent = lvl.label;
+  t.querySelector('.s').textContent = lvl.summary;
+  crumbs.innerHTML = '';
+  path.forEach((p, i) => {
+    if (i) crumbs.append(Object.assign(document.createElement('span'), { className: 'sep', textContent: '›' }));
+    const b = Object.assign(document.createElement('button'), { textContent: p.label });
+    if (i === path.length - 1) b.setAttribute('aria-current', 'page'); else b.onclick = () => goTo(i);
+    crumbs.append(b);
+  });
+  upBtn.disabled = path.length === 1;
+  location.hash = path.slice(1).map(p => p.id).join('/');
+  return fit(bounds);
+}
+
+function trace(id) {
+  const lvl = current(), linked = new Set([id]);
+  lvl.edges.forEach(e => { if (e.from === id) linked.add(e.to); if (e.to === id) linked.add(e.from); });
+  scene.querySelectorAll('.node').forEach(n => n.classList.toggle('dim', !!id && !linked.has(n.dataset.id)));
+  scene.querySelectorAll('.edge').forEach(e => {
+    const hot = !!id && (e.dataset.from === id || e.dataset.to === id);
+    e.classList.toggle('hot', hot); e.classList.toggle('dim', !!id && !hot);
+    e.querySelector('path').setAttribute('marker-end', hot ? 'url(#arrow-hot)' : 'url(#arrow)');
+  });
+}
+
+const REPO = 'https://github.com/akbarsha03/keystone/blob/main/';
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const row = (cells, tag) => `<tr>${cells.map(c => `<${tag}>${esc(c)}</${tag}>`).join('')}</tr>`;
+const table = t => `<table><thead>${row(t[0], 'th')}</thead><tbody>${t.slice(1).map(r => row(r, 'td')).join('')}</tbody></table>`;
+const section = x => `<h3>${esc(x.h)}</h3>` + (x.text ? `<p>${esc(x.text)}</p>` : '') +
+  (x.list ? `<ul class="bul">${x.list.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '') +
+  (x.steps ? `<ol class="steps">${x.steps.map(i => `<li>${esc(i)}</li>`).join('')}</ol>` : '') +
+  (x.table ? table(x.table) : '');
+const BUILD = { custom: '● We build this (custom code)', oss: '○ Adopted open source' };
+const appEl = document.querySelector('.app');
+
+function panel(n) {
+  const lvl = current(), isLevel = n === lvl, o = n.o;
+  const name = id => lvl.children.find(k => k.id === id).label;
+  const links = isLevel ? [] : lvl.edges.filter(e => e.from === n.id || e.to === n.id).map(e => e.from === n.id
+    ? `→ ${esc(name(e.to))} <span class="m">${esc(e.label)}</span>` : `← ${esc(name(e.from))} <span class="m">${esc(e.label)}</span>`);
+  aside.style.setProperty('--kc', n.color);
+  aside.innerHTML = `
+    <div class="ptop"><div class="k">${isLevel ? 'You are here' : 'Selected'} · ${esc(n.kind)}</div>
+      <button class="widen">${appEl.classList.contains('wide') ? '⇥ Narrower' : '⇤ Wider'}</button></div>
+    <h2>${esc(n.label)}</h2>
+    ${o.build ? `<span class="badge-b">${BUILD[o.build]}</span>` : ''}
+    ${o.key ? `<div class="key">★ ${esc(o.key)}</div>` : ''}
+    <p>${esc(o.about || n.summary)}</p>
+    ${!isLevel && n.children.length ? `<button class="cta" data-open>Open ${esc(n.label)} ›</button>` : ''}
+    ${o.facts ? `<div class="stats">${Object.entries(o.facts).map(([k, v]) => `<div class="stat"><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('')}</div>` : ''}
+    ${(o.sections || []).map(section).join('')}
+    ${o.tech ? section({ h: 'Stack', table: [['Open source', 'Runs on Azure (AWS)'], ...o.tech] }) : ''}
+    ${n.children.length ? `<h3>Inside (${n.children.length})</h3><ul>${n.children.map(c =>
+      `<li><button data-go="${c.id}">${esc(c.label)}<span class="m">${c.children.length ? `${c.children.length} inside ›` : esc(c.kind)}</span></button></li>`).join('')}</ul>` : ''}
+    ${links.length ? `<h3>Connections</h3><ul>${links.map(l => `<li><button disabled>${l}</button></li>`).join('')}</ul>` : ''}
+    ${o.docs ? `<h3>Read more</h3><ul class="docs">${o.docs.map(([l, p]) =>
+      `<li><a href="${REPO + p}" target="_blank" rel="noopener">${esc(l)} ↗</a></li>`).join('')}</ul>` : ''}`;
+  aside.scrollTop = 0;
+  aside.querySelectorAll('[data-go]').forEach(b => b.onclick = () => {
+    const c = n.children.find(k => k.id === b.dataset.go);
+    isLevel ? open(c) : open(n).then(() => open(c));
+  });
+  const cta = aside.querySelector('[data-open]'); if (cta) cta.onclick = () => open(n);
+  aside.querySelector('.widen').onclick = () => { appEl.classList.toggle('wide'); panel(n); };
+}
+
+// ---------- Navigation ----------
+// Draw n's children, shrunk to sit inside n's box on the parent level. Returns the transform used and the
+// camera (in parent coordinates) that shows exactly what the child level's own fitted view shows.
+function embed(n) {
+  const g = el('g', { class: 'embed', 'pointer-events': 'none' }, scene);
+  const cb = drawLevel(n, g, false), f = fit(cb);
+  const s = Math.min((W - 28) / cb.w, (H - 28) / cb.h);
+  const tx = n.x + W / 2 - s * (cb.x + cb.w / 2), ty = n.y + H / 2 - s * (cb.y + cb.h / 2);
+  g.setAttribute('transform', `translate(${tx},${ty}) scale(${s})`);
+  const toParent = v => ({ x: tx + s * v.x, y: ty + s * v.y, w: s * v.w, h: s * v.h });
+  return { g, cam: toParent(f), toParent };
+}
+// p = 0: parent level as normal. p = 1: only the child level, filling the screen.
+function crossfade(n, emb, p) {
+  scene.querySelectorAll(':scope > g:not(.embed) .edge, :scope > g:not(.embed) .node').forEach(x => {
+    if (x.dataset.id !== n.id) x.style.opacity = 1 - clamp(p / .35);            // siblings leave first
+  });
+  const box = scene.querySelector(`:scope > g:not(.embed) [data-id="${n.id}"]`);
+  box.querySelector('.body').style.opacity = 1 - clamp(p / .3);                  // card text clears
+  const st = box.querySelector('.stack'); if (st) st.style.opacity = 1 - clamp(p / .3);
+  emb.g.style.opacity = clamp((p - .15) / .45);                                 // children fade up inside
+  box.querySelector('.card').style.opacity = 1 - clamp((p - .6) / .4);          // card frame goes last
+}
+
+async function open(n) {
+  if (busy) return;
+  if (!n.children.length) {                         // leaf: select, don't zoom
+    selected = n; scene.querySelectorAll('.node').forEach(g => g.classList.toggle('sel', g.dataset.id === n.id));
+    trace(n.id); panel(n); return;
+  }
+  if (n === current()) return;
+  busy = true; trace(null);
+  const emb = embed(n), from = { ...vb };
+  await animate(750, (t, e) => { setVB(camAt(from, emb.cam, e)); crossfade(n, emb, t); });
+  path.push(n); selected = null;
+  setVB(render()); panel(n);                        // same picture, now as the real child level
+  settle();
+}
+
+async function goTo(i) {
+  if (busy || i < 0 || i >= path.length - 1) return;
+  pendingUp += path.length - 2 - i;                  // breadcrumb jumps climb one level at a time
+  const child = path.pop(); busy = true; selected = null;
+  const childView = { ...vb }, target = render();    // parent level, with child drawn inside its box
+  const emb = embed(child), start = emb.toParent(childView);
+  setVB(start); crossfade(child, emb, 1); panel(current());
+  await animate(pendingUp ? 450 : 700, (t, e) => { setVB(camAt(start, target, e)); crossfade(child, emb, 1 - t); });
+  emb.g.remove();
+  scene.querySelectorAll('.node, .edge, .body, .stack, .card').forEach(x => x.style.opacity = '');  // let hover-dim classes work again
+  settle();
+  if (!pendingUp) scene.querySelector(`[data-id="${child.id}"]`)?.focus({ preventScroll: true });
+}
+let pendingUp = 0;                                   // Esc pressed mid-animation is queued, not dropped
+const up = () => busy ? pendingUp++ : goTo(path.length - 2);
+const settle = () => { busy = false; if (pendingUp) { pendingUp--; up(); } };
+
+upBtn.onclick = up;
+const themeBtn = document.querySelector('.theme');
+function setTheme(t) {
+  document.documentElement.dataset.theme = t; localStorage.setItem('ze-theme', t);
+  themeBtn.textContent = t === 'dark' ? '☀ Light' : '☾ Dark';
+}
+setTheme(localStorage.getItem('ze-theme') || 'light');
+themeBtn.onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+addEventListener('keydown', e => { if (e.key === 'Escape' || (e.key === 'Backspace' && e.target === document.body)) up(); });
+svg.addEventListener('click', e => { if (e.target === svg) { selected = null; trace(null); panel(current()); } });
+new ResizeObserver(() => { if (!busy) setVB(fit(layout(current()))); }).observe(svg);   // window resize or panel widen
+
+// deep link: #experience/gateway
+for (const id of location.hash.slice(1).split('/').filter(Boolean)) {
+  const next = current().children.find(k => k.id === id);
+  if (next && next.children.length) { layout(current()); path.push(next); } else break;
+}
+setVB(render()); panel(current());
+</script>
+</body>
+</html>

@@ -6,6 +6,8 @@ This repo is a **system design**, not an implementation: a take-home for a princ
 
 > Infrastructure: **Azure**, with the AWS equivalent in brackets as `(AWS: …)`. Everything above the VM layer is open source and identical on both.
 
+> 🔎 **[Explore the design interactively](https://akbarsha03.github.io/keystone/)**: start from 8 high-level concepts and zoom into components, then flows (publish pipeline, generation ladder, the four isolation layers, supply chain, rollout). The side panel shows the key point, numbers, stack and doc links for whatever you select. Source: [prototype/keystone-explorer.html](prototype/keystone-explorer.html).
+
 ## The one idea
 
 **The platform guarantees what the LLM can't be trusted to get right.**
@@ -214,6 +216,7 @@ All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assum
 | An architect hat on | [docs/adr/](docs/adr/README.md) (14 decisions, with superseded ones kept) + [contracts/](contracts/) |
 | A finance hat on | `python3 cost-model/cost_model.py` |
 | A preference for pictures | [Diagram index](#diagram-index): all 27 diagrams, one click each |
+| A preference for clicking | [Interactive explorer](https://akbarsha03.github.io/keystone/): zoom from concepts to components to flows |
 
 ## Documentation index
 
@@ -277,6 +280,8 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [contracts/template.schema.json](contracts/template.schema.json) | Template manifest (`template.json`) that drives matching, parameters and generators |
 | [cost-model/cost_model.py](cost-model/cost_model.py) | Runnable model: scale → GPU fleet → $/year, compared with a per-token API; self-checking |
 | [evals/promptfooconfig.yaml](evals/promptfooconfig.yaml) | promptfoo eval suite: template/rung, migrations, safety cases and the merge gate |
+| [prototype/keystone-explorer.html](prototype/keystone-explorer.html) | Interactive zoomable system design, single HTML file; published at [akbarsha03.github.io/keystone/](https://akbarsha03.github.io/keystone/) |
+| [prototype/zoom-explorer.html](prototype/zoom-explorer.html) | The same zoom UX on mock data, kept as the interaction prototype |
 
 ### Research
 
