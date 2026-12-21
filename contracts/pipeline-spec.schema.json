@@ -43,7 +43,7 @@
               "sql": {
                 "type": "string",
                 "maxLength": 20000,
-                "description": "Single SELECT, SQLGlot-validated; may reference sources and earlier transforms only"
+                "description": "Same validator as preview_sql (one shared implementation): parsed with SQLGlot in the target platform's dialect and rejected unless it round-trips cleanly as a single SELECT; no table-valued, external-access or side-effecting functions; every table reference must resolve to a declared source or an earlier transform name. Enforced server-side before the DAG factory runs."
               }
             }
           },
