@@ -44,23 +44,78 @@ All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assum
 | An architect hat on | [docs/adr/](docs/adr/README.md) (14 decisions, with superseded ones kept) + [contracts/](contracts/) |
 | A finance hat on | `python3 cost-model/cost_model.py` |
 
-## Repo map
+## Documentation index
 
-```
-docs/
-  design.md                   system design: the source of truth (20+ Mermaid diagrams)
-  adr/                        14 architecture decision records (3 superseded, 6 amended)
-  threat-model.md             STRIDE per trust boundary, mapped to design.md §9 controls
-  research/lovable.md         how Lovable works and scaled (input to the design)
-contracts/
-  entity-spec.schema.json     app data model: compiled to schema, grants, RLS, PostgREST, Atlas
-  data-service.openapi.yaml   PostgREST surface for the example app
-  agent-tools.json            tool definitions (OpenAI-compatible, via LiteLLM to vLLM)
-  sandbox.ts                  thin sandbox interface (agent-sandbox + Kata <-> E2B fallback)
-  template.schema.json        template manifest (template.json)
-cost-model/cost_model.py      scale -> GPU fleet -> $/year, vs per-token API (self-checking)
-evals/promptfooconfig.yaml    promptfoo eval suite: quality, migrations, safety, merge gate
-```
+Every page in the repo, with what you'll find there. Section links jump straight to the heading.
+
+### System design ([docs/design.md](docs/design.md))
+
+| Section | Overview |
+|---|---|
+| [0. Summary](docs/design.md#0-summary) | The one idea, principles, scale assumptions, the open-source trade-off, key decisions with rejected alternatives, full OSS stack table with Azure (AWS) equivalents |
+| [4. Product and users](docs/design.md#4-product-and-users) | Personas (non-technical builders, engineers), scope, core user journey |
+| [5. Architecture](docs/design.md#5-architecture) | Layered overview, container view, durable request lifecycle (Temporal), platform data model, deployment stamps |
+| [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Router and coder models on vLLM + llm-d, LiteLLM, agent loop, failure path, LLM resilience, promptfoo eval gate |
+| [7. Sandbox and preview](docs/design.md#7-sandbox-and-preview) | agent-sandbox + Kata microVMs, warm pool sizing, Cilium egress, preview path on a separate domain |
+| [8. App data service](docs/design.md#8-app-data-service) | PostgREST over schema per app, per-app token binding, RLS and column grants, spec compiler + Atlas migrations |
+| [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Trust boundaries, 16 attack vectors and controls, supply-chain pipeline for packages and model weights |
+| [10. Cost: template-first generation on our own GPUs](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Generation ladder, template library, prefix-cache layout, cost levers, GPU fleet size and annual cost |
+| [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Publish tiers T0-T3 (OPA), publish workflow (Tekton + Chains), shared app host, app lifecycle and eject |
+| [12. Observability and SLOs](docs/design.md#12-observability-and-slos) | SLOs and telemetry (OpenTelemetry, Prometheus, Jaeger, OpenSearch, Langfuse) |
+| [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Spike, pilot, expand, firm-wide phases with exit criteria; team of ~12 |
+| [14. Risks and open questions](docs/design.md#14-risks-and-open-questions) | Risks with impact and mitigation |
+| [15. Out of scope (v1)](docs/design.md#15-out-of-scope-v1) | What v1 deliberately leaves out |
+
+### Security
+
+| Page | Overview |
+|---|---|
+| [Threat model](docs/threat-model.md) | STRIDE analysis of Keystone, assuming the model and generated code are hostile |
+| ↳ [Trust boundaries](docs/threat-model.md#trust-boundaries) | Diagram of the 6 trust boundaries |
+| ↳ [Threats by boundary](docs/threat-model.md#threats-by-boundary) | Threat → control tables for each boundary, mapped to design §9 vectors |
+| ↳ [Residual risks (accepted, monitored)](docs/threat-model.md#residual-risks-accepted-monitored) | Risks we accept and how we watch them |
+| [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Attack vectors V1-V16 and the supply-chain pipeline |
+
+### Architecture decision records ([docs/adr/](docs/adr/README.md))
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](docs/adr/0001-self-host-on-azure.md) | Self-host Keystone in the firm's Azure tenant | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
+| [0002](docs/adr/0002-claude-via-microsoft-foundry.md) | Use Claude through Microsoft Foundry | Superseded by [ADR-0012](docs/adr/0012-self-hosted-open-weight-llm.md) |
+| [0003](docs/adr/0003-aca-dynamic-sessions-sandbox.md) | Run generated code in ACA dynamic sessions | Superseded by [ADR-0013](docs/adr/0013-agent-sandbox-kata.md) |
+| [0004](docs/adr/0004-shared-data-service.md) | Shared data service: schema per app, entity API, RLS | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
+| [0005](docs/adr/0005-spec-driven-migrations.md) | Platform generates migrations from spec diffs | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
+| [0006](docs/adr/0006-publish-tiers.md) | Tiered publish governance (T0-T3) | Accepted |
+| [0007](docs/adr/0007-shared-app-host.md) | One shared host for all published apps | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
+| [0008](docs/adr/0008-git-repo-per-app.md) | Version every app in its own git repo | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
+| [0009](docs/adr/0009-durable-agent-runs.md) | Run agent loops as durable queued jobs | Superseded by [ADR-0014](docs/adr/0014-temporal-durable-workflows.md) |
+| [0010](docs/adr/0010-deployment-stamps.md) | One deployment stamp per geography | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
+| [0011](docs/adr/0011-open-source-first-stack.md) | Open-source-first stack | Accepted |
+| [0012](docs/adr/0012-self-hosted-open-weight-llm.md) | Self-host open-weight models | Accepted |
+| [0013](docs/adr/0013-agent-sandbox-kata.md) | Run generated code in agent-sandbox + Kata microVMs | Accepted |
+| [0014](docs/adr/0014-temporal-durable-workflows.md) | Temporal for durable agent runs, publish and lifecycle | Accepted |
+
+### Contracts, models and evals
+
+| File | Overview |
+|---|---|
+| [contracts/entity-spec.schema.json](contracts/entity-spec.schema.json) | App data model (JSON Schema). Compiled into the Postgres schema, column grants, RLS policies, PostgREST config and Atlas desired state; drives the generators |
+| [contracts/data-service.openapi.yaml](contracts/data-service.openapi.yaml) | PostgREST data API for the example app, including how a request is authorized end to end |
+| [contracts/agent-tools.json](contracts/agent-tools.json) | The 6 tools the coder model can call (OpenAI-compatible, via LiteLLM), with server-side validation rules |
+| [contracts/sandbox.ts](contracts/sandbox.ts) | Thin sandbox interface over agent-sandbox + Kata (E2B fallback) |
+| [contracts/template.schema.json](contracts/template.schema.json) | Template manifest (`template.json`) that drives matching, parameters and generators |
+| [cost-model/cost_model.py](cost-model/cost_model.py) | Runnable model: scale → GPU fleet → $/year, compared with a per-token API; self-checking |
+| [evals/promptfooconfig.yaml](evals/promptfooconfig.yaml) | promptfoo eval suite: template/rung, migrations, safety cases and the merge gate |
+
+### Research
+
+| Page | Overview |
+|---|---|
+| [How Lovable works](docs/research/lovable.md) | Input to the design: what Lovable does, how it's built, how it scaled |
+| ↳ [1. What Lovable offers](docs/research/lovable.md#1-what-lovable-offers) | Feature map |
+| ↳ [2. How Lovable is likely built](docs/research/lovable.md#2-how-lovable-is-likely-built) | Public facts, inferred architecture, request lifecycle |
+| ↳ [3. Scaling challenges and how they likely solved them](docs/research/lovable.md#3-scaling-challenges-and-how-they-likely-solved-them) | Challenges → fixes (sandboxes, cost, vendor risk, security) |
+| ↳ [Sources](docs/research/lovable.md#sources) | Links to Lovable, Modal and other sources |
 
 ## What we build vs what we adopt
 
