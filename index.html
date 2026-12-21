@@ -29,6 +29,10 @@
     font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
   .app { --pw: 480px; display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: 1fr var(--pw); height: 100vh; transition: grid-template-columns .25s ease; }
   .app.wide { --pw: min(860px, 60vw); }
+  .plain { background: #ecf8f0; border: 1px solid #bfe6cc; border-left: 4px solid #1f9d55; border-radius: 10px; padding: 10px 14px; margin: 10px 0 12px; color: #173f27; font-size: 14.5px; line-height: 1.55; }
+  .plain b { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: #1f7a45; margin-bottom: 3px; }
+  [data-theme="dark"] .plain { background: #10281b; border-color: #1f5135; border-left-color: #34c27a; color: #d6f5e3; }
+  [data-theme="dark"] .plain b { color: #6fdca0; }
   .pv-tabs { display: flex; gap: 6px; margin: 6px 0 8px; flex-wrap: wrap; }
   .pv-tabs button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--btn); color: var(--muted); cursor: pointer; }
   .pv-tabs button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
@@ -163,6 +167,144 @@ const N = (id, label, kind, summary, o = {}, children = [], edges = []) =>
   ({ id, label, kind, summary, o, children, edges: edges.map(([from, to, label = '']) => ({ from, to, label })) });
 const D = (label, path) => [label, path];
 const DESIGN = 'docs/design.md';
+// Plain-English explanation per node, keyed by path (root = 'keystone').
+const PLAIN = {
+'keystone': 'Keystone lets anyone at the firm describe a dashboard or a form in plain words and get a working, secure app in minutes, without writing code. It connects to the firm\'s existing data, keeps everyone to what they are allowed to see, and checks every app before it goes live.',
+'people': 'This is the journey a staff member goes through: start a project, describe what they want, see it appear, refine it, and publish it for others. Most people build dashboards on finance data or simple forms that collect information.',
+'people/create': 'The builder starts a new project and says what kind of app it is and how sensitive the data is. That one choice decides how carefully the app is checked later.',
+'people/describe': 'The builder types what they want in everyday language, like "show revenue against plan by region". No technical knowledge is needed.',
+'people/generate': 'Keystone starts from a proven starter app and fills in the details, so a working preview appears in seconds, already showing real data the builder is allowed to see.',
+'people/iterate': 'The builder keeps improving the app, either by chatting or by clicking and adjusting parts directly. Every change is saved as a version, so nothing is ever lost.',
+'people/publish': 'When the app is ready to share, Keystone works out how much checking it needs. A private draft needs none; an app with personal or client data needs sign-off from security and data protection.',
+'people/live': 'Published apps live on the firm\'s internal network. Only colleagues who sign in with their work account can open them.',
+'people/lifecycle': 'Every shared app has an owner and a backup owner. Apps nobody uses are flagged and archived, and when someone leaves, their apps are handed over.',
+'platform': 'The engine room behind the builder: the front door that checks who you are, the screen you build in, and the machinery that makes sure long tasks finish even if something crashes.',
+'platform/gateway': 'The front door. Every visit to the builder or to a published app is checked here first, so no one gets in without signing in with their work account.',
+'platform/bff': 'The screen builders use: chat on the left, the app taking shape in the middle, and settings on the right. Click "Live preview" below to try it.',
+'platform/temporal': 'A reliable to-do list for the system. Multi-step jobs like building or publishing an app are tracked step by step, so if a server fails halfway, the job carries on where it stopped.',
+'platform/opa': 'The rulebook, written down in one place: who must approve what, and which apps need extra checks. Because the rules live in one place, they are easy to audit and change.',
+'platform/valkey': 'Keeps the progress messages ("adding a chart…") flowing to the builder\'s screen, and replays any they missed if their connection dropped.',
+'platform/pgplat': 'Keystone\'s own record book: who the users are, which projects exist, and every version of every app.',
+'platform/forgejo': 'A full history of every app, like track changes for software. Every chat message that changes an app is saved, so any earlier version can be restored.',
+'ai': 'The AI part: it understands what the builder asked for and produces the app. The AI models are rented from trusted providers under the firm\'s agreements, not run by us.',
+'ai/ladder': 'A cost-saving rule: use the simplest, cheapest way to build what was asked. Reuse a ready-made template if one fits, and only ask the AI to write things from scratch when nothing else works.',
+'ai/ladder/router': 'A small, cheap AI reads the request first and turns it into a clear list of what is needed, so the expensive AI only does the hard part.',
+'ai/ladder/r1': 'The cheapest path: an existing template already does exactly what is needed, so Keystone just fills in names and settings. No AI writing at all.',
+'ai/ladder/r2': 'The AI writes a short description of what is needed, and Keystone\'s own tools turn that into the finished parts. Fast, cheap and predictable.',
+'ai/ladder/r3': 'A template covers most of it; the AI makes small, targeted changes to a few pieces.',
+'ai/ladder/r4': 'Nothing similar exists, so the AI builds it step by step from a solid starting point. The most expensive path, used only when needed.',
+'ai/ladder/check': 'Before anything is shown, Keystone checks that the result actually works. Simple problems are fixed automatically without asking the AI.',
+'ai/loop': 'How the AI works on a request: it proposes one change at a time, Keystone checks each change, applies it, and saves it. If anything goes wrong, it picks up from the last good step.',
+'ai/loop/prompt': 'Keystone prepares what the AI needs to know, sending only the relevant pieces rather than everything, which keeps it fast and cheap.',
+'ai/loop/coder': 'The main AI proposes changes, but it can only use a short list of safe actions. It can never run commands or touch databases directly.',
+'ai/loop/apply': 'Every change the AI proposes is checked against strict rules before it is applied. Anything outside the rules is rejected.',
+'ai/loop/final': 'A last check that the whole app still works after all the changes.',
+'ai/loop/commit': 'The finished change is saved as a new version, labelled with the request that caused it.',
+'ai/loop/fail': 'If the AI gets stuck, the builder keeps seeing the last working version and gets a plain message. A stronger AI gets one try; if that fails too, the case goes to a support queue so it is improved for next time.',
+'ai/rag': 'How the AI finds the right information: the firm\'s list of approved measures, ready-made templates, and documents like policies. It only ever finds things the person is allowed to see; anything else stays invisible.',
+'ai/rag/sources': 'Only approved sources are searchable: the data catalog, templates, and document collections that have a named owner.',
+'ai/rag/chunk': 'Documents and data descriptions are cut into sensible pieces, such as one section of a policy or one business measure, so the AI gets exactly the part it needs.',
+'ai/rag/meta': 'Each piece is labelled with who may see it, copied from the original file or table, and how sensitive it is. Highly restricted documents are never added at all.',
+'ai/rag/embed': 'Each piece is turned into a numeric fingerprint of its meaning, so searches can find related ideas, not just matching words. Sensitive text only goes to approved providers.',
+'ai/rag/store': 'Where the pieces and their fingerprints are kept. The database itself hides anything the person searching isn\'t allowed to see.',
+'ai/rag/search': 'Searches by both exact words and meaning, and only among pieces the person is allowed to see.',
+'ai/rag/rerank': 'Combines the two kinds of search results and puts the most useful ones first.',
+'ai/rag/recheck': 'A final check with the original source that the person still has access, in case permissions changed in the last few minutes. Answers then show where each fact came from.',
+'ai/tools': 'The short list of safe actions the AI is allowed to take, such as "add this chart" or "look up this measure". Every request is double-checked before anything happens.',
+'ai/litellm': 'A single switchboard for all AI providers. It controls spending limits, switches provider if one fails, and keeps a record of every AI request.',
+'ai/providers': 'The companies whose AI models we rent. Sensitive data only ever goes to the providers covered by the firm\'s enterprise agreements.',
+'ai/providers/policy': 'The rule that matches data sensitivity to providers: public and internal work may use any approved provider; confidential and personal data only the enterprise ones.',
+'ai/providers/foundry': 'Microsoft\'s AI service, our main provider. It runs in the same region as our data, through a private connection, and doesn\'t learn from our data.',
+'ai/providers/bedrock': 'Amazon\'s AI service, our backup. If Microsoft\'s service is down or busy, requests switch here automatically.',
+'ai/providers/openrouter': 'A marketplace of many AI models, used only for testing and for non-sensitive work. Confidential data never goes here.',
+'ai/evals': 'A test exam for the AI. Before any change goes live, such as a new model or a new instruction, it must pass a set of real examples at least as well as before.',
+'sandbox': 'A sealed room for the rare custom apps that need real computer code. The code runs locked away, so even if it misbehaves it can\'t reach anything else.',
+'sandbox/iface': 'A simple, fixed set of things the system can ask the sealed room to do, which also lets us swap the technology underneath later.',
+'sandbox/sbx': 'Each custom project gets its own tiny, fully separate virtual computer. Rooms are kept ready in advance so starting one is fast.',
+'sandbox/egress': 'The sealed room\'s internet is cut off, except for the firm\'s own approved software shelf.',
+'sandbox/registry': 'The firm\'s own shelf of approved software building blocks. It is the only place the sealed room may fetch anything from.',
+'sandbox/preview': 'The live preview is shown from a separate web address, so a misbehaving app can\'t reach the builder\'s login.',
+'ops': 'Running the service day to day: what it costs, how we know it is healthy, where it is deployed, how it rolls out, and who runs it.',
+'ops/stamps': 'A complete copy of Keystone runs in each region, so data and apps never leave their home region. A standby copy is ready if a region goes down.',
+'ops/slo': 'How we know Keystone is healthy and who gets told when it isn\'t: our team, the data platform owners, app owners, and business users who asked for alerts.',
+'ops/slo/signals': 'Automatic rules that watch the system\'s vital signs, such as speed, errors and spending, and raise an alarm when something drifts.',
+'ops/slo/wexp': 'Tracks how much of the firm\'s data warehouse each app is using and what it costs, so no single app can hog it.',
+'ops/slo/am': 'Sorts the alarms: groups duplicates, silences known issues, and sends each one to the right team.',
+'ops/slo/notifier': 'Tells app owners and users about things that affect their app, like a failed data refresh or a number crossing a threshold. It respects quiet hours and escalates to the backup owner if no one responds.',
+'ops/slo/page': 'Urgent problems page the on-call engineer through the firm\'s existing incident system. No new tool to learn.',
+'ops/slo/teams': 'Less urgent alerts and app notifications arrive as Teams messages.',
+'ops/slo/mail': 'Daily summaries for app owners, and scheduled reports for business users, by email.',
+'ops/slo/ticket': 'For important apps, problems automatically open a ticket in the owner\'s queue, so they are tracked until fixed.',
+'ops/slo/grafana': 'The dashboards our team and app owners use to see health at a glance.',
+'ops/slo/noisy': 'Stops one busy app from slowing everyone else down, both on our systems and on the firm\'s data warehouse. Background work slows down first so people\'s dashboards stay fast.',
+'ops/levers': 'The ways we keep costs down, ranked by how much each one saves.',
+'ops/cost': 'What Keystone costs to run. The biggest bill isn\'t the AI; it\'s the data warehouse work behind dashboards, so that is where we focus savings.',
+'ops/rollout': 'We roll out in stages, and each stage must meet clear targets before the next begins.',
+'ops/rollout/spike': 'A short trial, before any real users, to prove the riskiest parts work.',
+'ops/rollout/pilot': 'One finance team uses Keystone for real, with simple, low-risk apps only.',
+'ops/rollout/expand': 'More business units join, and apps can hold more sensitive data with manager approval.',
+'ops/rollout/firm': 'Open to the whole firm, including apps with personal or client data after security sign-off.',
+'ops/rollout/later': 'Next steps once the basics are proven: sharing dashboards with clients, more regions, and writing back into finance systems.',
+'ops/team': 'The people needed: about twelve engineers and designers, plus business experts who curate templates and finance colleagues who approve the official measures.',
+'ops/risks': 'The biggest things that could go wrong, and what we do about each.',
+'data': 'How apps get their data. Dashboards read the firm\'s existing data where it already lives, as the person looking. Forms store what people submit in Keystone\'s own secure store.',
+'data/read': 'What happens when someone opens a dashboard: it asks for official measures, gets them from a fast cache or from the firm\'s data platform, and only ever shows what that person is allowed to see.',
+'data/read/runtime': 'Draws the dashboard from approved, ready-made building blocks such as charts, tables and forms. No new software is created, which is why it is safe and fast.',
+'data/read/copilot': 'An optional "ask this dashboard" helper. It answers from the same official numbers the dashboard shows, and only with data the viewer may see.',
+'data/read/cube': 'The single dictionary of business measures, such as "revenue" or "margin", defined once and approved by finance, so every app gets the same answer. It also remembers recent results to save time and money.',
+'data/read/obo': 'Passes the viewer\'s identity to the data platform, so the platform\'s own access rules decide what they see. Keystone doesn\'t invent its own.',
+'data/read/conn': 'An approved, ready-made connection to a data platform, with built-in limits so no query can run wild or overload it.',
+'data/read/lake': 'Where the firm\'s data already lives, such as Databricks, Snowflake and Microsoft Fabric. Keystone reads from them; it doesn\'t copy or replace them.',
+'data/catalog': 'The approved list of connections builders can choose from: data sources, document libraries, Teams, email, ticketing and more. Builders can\'t add their own, which keeps data access safe.',
+'data/numbers': 'The rules that make numbers trustworthy for finance: every figure shows where it came from and how current it is, totals are checked against the source, and changes to official reports need a second person\'s approval.',
+'data/pipes': 'For heavy number-crunching on large volumes of data, the work is scheduled to run overnight on the firm\'s data platform, so dashboards open instantly.',
+'data/pipes/pspec': 'A plain description of the job: which data to use, what to calculate, how often, and a spending limit. The AI writes this description, never the job itself.',
+'data/pipes/validate': 'The job description is checked against the rules and tried on a small sample before it is allowed to run.',
+'data/pipes/factory': 'Turns the approved description into the actual scheduled job, written by Keystone and not by the AI.',
+'data/pipes/airflow': 'The scheduler that starts jobs at the right time, under the app\'s own limited account rather than a person\'s.',
+'data/pipes/job': 'The data platform\'s computers do the heavy work, inside strict limits on cost, time and internet access.',
+'data/pipes/dq': 'Results are checked, for example that totals match the source, before anyone sees them. If a check fails, the last good numbers stay up with a "data is stale" notice.',
+'data/pipes/out': 'Finished results are saved in the app\'s own area of the firm\'s data platform, ready for dashboards.',
+'data/forms': 'Where form submissions are stored: each app gets its own secure section, and people only see the records they are allowed to.',
+'data/forms/spec': 'A plain description of what the form collects, how sensitive each field is, and who can see what.',
+'data/forms/compiler': 'Turns that description into the actual storage and access rules automatically, so no one writes them by hand.',
+'data/forms/atlas': 'When a form changes, works out what the change means for data already collected, and asks for confirmation before anything is deleted.',
+'data/forms/client': 'The only way an app talks to its stored data. It carries the user\'s identity and never holds passwords.',
+'data/forms/postgrest': 'The doorway between apps and their stored data, with four separate locks so one app can never read another\'s data.',
+'data/forms/postgrest/route': 'Lock 1: the front door only lets a request through to the data of the app it came from.',
+'data/forms/postgrest/prst': 'Lock 2: checks the user\'s sign-in again, and that it matches this app.',
+'data/forms/postgrest/role': 'Lock 3: each app\'s account can only open its own drawer.',
+'data/forms/postgrest/rls': 'Lock 4: within the drawer, each person only sees the records they are allowed to, such as their own expense claims.',
+'data/forms/pg': 'The secure store itself, with separate copies for testing and for real use, and regular backups.',
+'publish': 'How an app goes from draft to live: checked, approved where needed, and switched on, with an instant way back if something is wrong.',
+'publish/tiers': 'Five levels, from a private draft (T0) to sharing with clients (T4). The more sensitive the data and the wider the audience, the more checks and approvals.',
+'publish/pipeline': 'The publishing steps, run automatically and in order. If an approval takes days, it simply waits.',
+'publish/pipeline/s1': 'Decides how much checking this app needs, based on its data and who will use it.',
+'publish/pipeline/s2': 'Rebuilds the app from scratch in a clean place, so nothing tampered with during building can slip through.',
+'publish/pipeline/s3': 'Automatic security checks for common mistakes, leaked passwords and unsafe components.',
+'publish/pipeline/s4': 'Adds a tamper-proof seal, so we can prove exactly what was published and how.',
+'publish/pipeline/s5': 'Waits for the people who must approve, such as a manager or security, for as long as it takes.',
+'publish/pipeline/s6': 'Applies any confirmed changes to the live data store.',
+'publish/pipeline/s7': 'Places the finished app in the shared app library.',
+'publish/pipeline/s8': 'Switches users over to the new version in one step, and records who published what.',
+'publish/host': 'One shared home serves all published apps, which makes switching back to an earlier version instant.',
+'publish/lifecycle': 'Regular automatic housekeeping: reminds owners, archives unused apps, and hands apps over when people leave.',
+'publish/eject': 'For engineers: take an app\'s code out of Keystone into the normal software process. It is one-way, because Keystone\'s safety guarantees no longer apply once it leaves.',
+'trust': 'Every way an app or the AI could go wrong on security, and the safeguard Keystone puts in place for each, so safety never depends on the AI or the builder getting it right.',
+'trust/boundaries': 'The separate zones of the system and the strict rules for what may pass between them, like security doors between areas of a building.',
+'trust/vectors': 'The full list of threats we considered, from fake software components to leaks through exports, each with its safeguard.',
+'trust/supply': 'How outside software building blocks are vetted before anyone can use them.',
+'trust/supply/npm': 'The public online library of software parts. We only read from it, and only through our own checkpoint.',
+'trust/supply/ingest': 'The single checkpoint every outside software part passes through.',
+'trust/supply/quarantine': 'New versions wait two weeks before use, since most poisoned updates are caught by the wider community within days.',
+'trust/supply/scan': 'Automatic scans for known security holes and for signs of malicious code.',
+'trust/supply/allow': 'Only parts on the approved list can be used. Anything new needs a security review.',
+'trust/supply/reg': 'The firm\'s own shelf of approved parts, including our in-house building blocks.',
+'trust/supply/harbor': 'The shelf for the pre-built starter environments that apps are built from, each scanned for problems.',
+'trust/gates': 'The automatic security checks every app must pass before it is published.',
+'trust/secrets': 'Passwords and keys are kept in a vault and handed to live apps only when they run, never written into the app or shown to the AI.',
+'trust/audit': 'A permanent record of who asked for what, what the AI did, and what was published, shared with the firm\'s security team.',
+};
 
 const COLORS = { people: 'var(--p-people)', platform: 'var(--p-platform)', ai: 'var(--p-ai)', sandbox: 'var(--p-sandbox)',
   data: 'var(--p-data)', publish: 'var(--p-publish)', trust: 'var(--p-trust)', ops: 'var(--p-ops)' };
@@ -259,7 +401,7 @@ const AI = N('ai', 'AI engine', 'Concept', 'Managed model APIs behind our own Li
     { h: 'Models', table: [['Job', 'Model', 'Alias'], ['Classify, extract spec, pick template, grade', 'Small fast router model', 'keystone-router'], ['Write and edit code', 'Frontier coding model', 'keystone-coder'], ['After 2 failed fixes', 'Stronger model tier, one attempt', 'keystone-escalate']] },
     { h: 'Resilience', table: [['Failure', 'Response'], ['Provider or region degrades', 'LiteLLM fails over Foundry ↔ Bedrock'], ['Rate limit / quota', 'Reserved quota; queue with ETA; rungs 1–2 skip the coder'], ['Deprecated or bad model version', 'Pinned versions; rollback is config'], ['Stamp down', 'Stamp-level DR']] }],
   docs: [D('Design §6 Agent and LLM pipeline', `${DESIGN}#6-agent-and-llm-pipeline`), D('ADR-0015 Managed LLM APIs', 'docs/adr/0015-managed-llm-apis.md')],
-  layout: { ladder: [0, 0], loop: [1, 0], litellm: [2, 0], providers: [3, 0], tools: [1, 1], evals: [2, 1] },
+  layout: { ladder: [0, 0], loop: [1, 0], litellm: [2, 0], providers: [3, 0], rag: [0, 1], tools: [1, 1], evals: [2, 1] },
 }, [
   N('ladder', 'Generation ladder', 'Strategy', 'Stop at the cheapest rung that works', {
     build: 'custom', about: 'Most internal asks fall into ~10 app types, so tested templates do most of the work and the model writes only the delta.',
@@ -293,7 +435,24 @@ const AI = N('ai', 'AI engine', 'Concept', 'Managed model APIs behind our own Li
       key: 'Every real failure becomes an eval case, so it can\'t silently come back.',
       sections: [{ h: 'Steps', steps: ['Silently roll back to the last green version', 'Escalate once to a stronger model tier', 'Still failing: plain-language message + suggested rephrase', 'Failure queue: prompt + template + errors', 'CoE weekly triage → knowledge-file entry or template fix'] }] }),
   ], [['prompt', 'coder', 'stream'], ['coder', 'apply', 'tool call'], ['coder', 'final', 'end turn'], ['final', 'commit', 'clean'], ['final', 'fail', 'still failing']]),
-  N('tools', 'Agent tools', 'Contract', 'Six OpenAI-compatible tools, args validated', {
+  N('rag', 'Retrieval (RAG)', 'Retrieval', 'Catalog, templates, documents; permission-filtered', {
+    about: 'The agent, the copilot and document-grounded apps search three corpora: the data catalog (metrics, datasets, glossary), templates and component docs, and certified document collections (policies, manuals, board-pack commentary on SharePoint). Chunks are cut by structure and carry their source\'s permissions.',
+    key: 'The permission filter runs inside the search, on chunk metadata, so a confidential table or document never even appears as a result.',
+    facts: { 'Chunks, year 1': '~3M', 'Store': 'pgvector', 'At 10×': 'OpenSearch k-NN', 'Embedding cost': '< $10k / yr' },
+    tech: [['pgvector + Postgres full-text, Docling', 'CloudNativePG; embeddings via Azure AI Foundry (AWS: Bedrock)'], ['OpenSearch k-NN (10× path)', '—']],
+    docs: [D('Design §6 Retrieval', `${DESIGN}#retrieval-rag-catalog-templates-and-documents`), D('ADR-0020', 'docs/adr/0020-retrieval-and-permission-aware-rag.md')],
+    layout: { sources: [0, 0], chunk: [1, 0], meta: [2, 0], embed: [3, 0], store: [3, 1], search: [2, 1], rerank: [1, 1], recheck: [0, 1] },
+  }, [
+    N('sources', 'Sources', 'Certified', 'OpenMetadata, Cube, SharePoint, templates', { about: 'Only certified sources and document collections with named owners are indexed. Change events (OpenMetadata, Microsoft Graph notifications) trigger re-indexing; a nightly job reconciles.' }),
+    N('chunk', 'Chunk by structure', 'Indexer', 'One metric / dataset / section per chunk', { build: 'custom', sections: [{ h: 'Chunk =', table: [['Corpus', 'Unit'], ['Catalog', 'Metric, glossary term, dataset; ≤ 40 columns per group'], ['Templates', 'Context card or component doc'], ['Documents', 'Heading section, 500–800 tokens, ~10% overlap, tables whole']] }], tech: [['Docling (MIT) layout-aware parsing', '—']] }),
+    N('meta', 'Permission metadata', 'Indexer', 'ACL → allowed_principals, class, stamp', { build: 'custom', about: 'Copied from the source: Unity Catalog grants, Snowflake roles, SharePoint item permissions; plus classification, Purview label, stamp, owner and acl_version.', key: 'Purview "restricted" (encrypted) documents are not indexed at all.' }),
+    N('embed', 'Embed', 'Indexer', 'Via LiteLLM, routed by classification', { about: 'Confidential text is never embedded via OpenRouter. The model is pinned; a change rebuilds a new index and switches over. Embeddings are classified like their source and stay in the stamp.' }),
+    N('store', 'pgvector', 'Store', 'Chunks + embeddings; RLS on metadata', { build: 'oss', about: 'Row-level security applies allowed_principals ∩ caller principals, classification ceiling and stamp inside the search, so forbidden chunks are never candidates. At 10× the path is OpenSearch k-NN with document-level security.' }),
+    N('search', 'Hybrid search', 'Query', 'BM25 + vector, pre-filtered', { build: 'oss', sections: [{ h: 'Scope', list: ['Agent: the project\'s bound sources only', 'Discovery: what the builder may access', 'Copilot and apps: as the viewer'] }] }),
+    N('rerank', 'Fuse + rerank', 'Query', 'Reciprocal rank fusion, then rerank', { about: 'The router model rewrites the query first; results from both indexes are fused and reranked.' }),
+    N('recheck', 'Re-check + cite', 'Query', 'Top-k checked at source; fenced context', { build: 'custom', key: 'Closes the ACL sync lag: access removed a minute ago is still enforced.', about: 'Results enter the prompt as fenced, untrusted text with citations. Evals fail the build if any forbidden chunk, title or count is ever returned.' }),
+  ], [['sources', 'chunk'], ['chunk', 'meta'], ['meta', 'embed'], ['embed', 'store', 'index'], ['store', 'search', 'RLS'], ['search', 'rerank'], ['rerank', 'recheck']]),
+  N('tools', 'Agent tools', 'Contract', '13 tools: views, retrieval, metrics, pipelines', {
     build: 'custom', key: 'No shell, network, SQL or cross-project tool exists, so prompt injection has nothing dangerous to call.',
     sections: [{ h: 'Tools', table: [['Tool', 'Purpose'], ['write_file / edit_file', 'Create or search-replace a file in /workspace'], ['delete_file', 'Remove a file'], ['add_dependency', 'Allowlist + semver check'], ['update_entity_spec', 'Data model changes, never SQL'], ['run_check', 'tsc + lint']] }],
     docs: [D('contracts/agent-tools.json', 'contracts/agent-tools.json')] }),
@@ -317,7 +476,7 @@ const AI = N('ai', 'AI engine', 'Concept', 'Managed model APIs behind our own Li
     build: 'custom', about: '~200 sanitized real prompts across the template catalog. Runs on any change to prompts, templates, tools, model version or provider, and nightly through batch APIs.',
     sections: [{ h: 'Scores', list: ['Build passes', 'Gates pass', 'Spec match (router-model grader)', 'Tokens per app', 'Latency'] }],
     tech: [['promptfoo (MIT)', '—']], docs: [D('evals/promptfooconfig.yaml', 'evals/promptfooconfig.yaml')] }),
-], [['ladder', 'loop', 'rungs 3–4'], ['loop', 'litellm', 'completions'], ['litellm', 'providers', 'by data class'], ['loop', 'tools', 'tool calls'], ['evals', 'litellm', '5% canary']]);
+], [['ladder', 'loop', 'rungs 3–4'], ['loop', 'litellm', 'completions'], ['litellm', 'providers', 'by data class'], ['loop', 'tools', 'tool calls'], ['evals', 'litellm', '5% canary'], ['rag', 'tools', 'search_knowledge']]);
 
 // ===== 4. Sandbox & preview =====
 const SANDBOX = N('sandbox', 'Sandbox & preview', 'Concept', 'Custom-app variant only: microVM per project', {
@@ -460,8 +619,8 @@ const PUBLISH = N('publish', 'Publish & lifecycle', 'Concept', 'Tiered, signed, 
   docs: [D('Design §11 Publish and lifecycle', `${DESIGN}#11-publish-and-app-lifecycle`), D('ADR-0007 Shared app host', 'docs/adr/0007-shared-app-host.md')],
   layout: { tiers: [0, 0], pipeline: [1, 0], host: [2, 0], eject: [1, 1], lifecycle: [2, 1] },
 }, [
-  N('tiers', 'Publish tiers', 'Policy', 'T0–T3 decided by OPA', {
-    build: 'custom', sections: [{ h: 'Tiers', table: [['Tier', 'When', 'Gate'], ['T0', 'Private to the builder', 'None'], ['T1', 'Own team; Public / Internal data', 'Automatic gates'], ['T2', 'BU-wide or Confidential', '+ owner, backup owner, manager approval'], ['T3', 'Client data, PII or firm-wide', '+ security / CoE review + data-protection sign-off']] }] }),
+  N('tiers', 'Publish tiers', 'Policy', 'T0–T4 decided by OPA', {
+    build: 'custom', sections: [{ h: 'Tiers', table: [['Tier', 'When', 'Gate'], ['T0', 'Private to the builder', 'None'], ['T1', 'Own team; Public / Internal data', 'Automatic gates'], ['T2', 'BU-wide or Confidential', '+ owner, backup owner, manager approval'], ['T3', 'Client data, PII or firm-wide', '+ security / CoE review + data-protection sign-off'], ['T4', 'Shared with clients; read-only data apps', '+ partner + data owner, independence check']] }] }),
   N('pipeline', 'Publish workflow', 'Workflow', 'Build, gate, sign, approve, migrate, switch', {
     build: 'custom', about: 'One Temporal workflow; approvals can wait for days without holding anything.',
     layout: { s1: [0, 0], s2: [1, 0], s3: [2, 0], s4: [3, 0], s5: [3, 1], s6: [2, 1], s7: [1, 1], s8: [0, 1] },
@@ -487,15 +646,15 @@ const PUBLISH = N('publish', 'Publish & lifecycle', 'Concept', 'Tiered, signed, 
 ], [['tiers', 'pipeline', 'gate set'], ['pipeline', 'host', 'signed vN'], ['host', 'lifecycle', 'usage · owners'], ['lifecycle', 'eject', 'engineer']]);
 
 // ===== 7. Trust & supply chain =====
-const TRUST = N('trust', 'Trust & supply chain', 'Concept', '23 attack vectors, each with a platform control', {
+const TRUST = N('trust', 'Trust & supply chain', 'Concept', '27 attack vectors, each with a platform control', {
   about: 'The user is trusted; the model is not. It can be steered by prompt injection, it invents package names and copies insecure patterns. Every control assumes generated code is hostile.',
   key: 'A wrong LLM output stays a quality problem and never becomes a security incident.',
   docs: [D('Design §9 Security', `${DESIGN}#9-security-containing-the-attack-vectors`), D('Threat model (STRIDE)', 'docs/threat-model.md')],
   layout: { boundaries: [0, 0], vectors: [1, 0], supply: [2, 0], gates: [3, 0], secrets: [1, 1], audit: [3, 1] },
 }, [
-  N('boundaries', 'Trust boundaries', 'Model', 'Five zones; what may cross each', {
+  N('boundaries', 'Trust boundaries', 'Model', 'Seven zones; what may cross each', {
     sections: [{ h: 'Zones', table: [['Zone', 'Crossing rule'], ['Corporate (users, platform, vault, audit)', 'SSO + MFA via Keycloak'], ['Model providers (external, enterprise agreement)', 'Prompts in (no secrets), tool calls out; routed by classification'], ['Untrusted (sandboxes)', 'Files in; egress to registry only'], ['Supply chain (registries)', 'Allowlisted, scanned, quarantined'], ['Publish (builder, host)', 'Source + lockfile in; signed artifact out'], ['Firm data platforms', 'Queries as the viewer; rows never to the model'], ['External clients (T4)', 'Entra External ID; per-client row security']] }] }),
-  N('vectors', 'Attack vectors', 'Analysis', '23 vectors → controls', {
+  N('vectors', 'Attack vectors', 'Analysis', '27 vectors → controls', {
     sections: [{ h: 'Vectors and controls', table: [['Vector', 'Key control'],
       ['Malicious package', 'Verdaccio only, allowlist, 14-day quarantine, --ignore-scripts'], ['Slopsquatting', 'add_dependency allowlist; semver only'],
       ['CDN script injection', 'Lint + CSP script-src \'self\''], ['Sandbox escape', 'Kata microVM, own kernel'], ['Exfiltration / SSRF', 'Cilium default-deny egress'],
@@ -504,7 +663,7 @@ const TRUST = N('trust', 'Trust & supply chain', 'Concept', '23 attack vectors, 
       ['Access control', 'Keycloak → Entra, RBAC per project'], ['Cost DoS', 'LiteLLM budgets, concurrency limits'], ['Non-repudiation', 'Audit log → SOC'],
       ['Provider model changes', 'Pinned versions, eval gate, 5% canary'], ['Unpatched components', 'Argo CD + Renovate, Trivy, patch window'],
       ['Generated query abuse', 'Certified metrics only at T2+; SQLGlot, cost cap'], ['Confused deputy', 'Queries as the viewer (on-behalf-of)'], ['Injection through data', 'Model sees metadata, not rows'],
-      ['Export exfiltration', 'Row limits, Purview labels, watermark, DLP'], ['Inference from aggregates', 'Small-cell suppression'], ['Pipeline abuse', 'Compiled DAGs, app schema only, budgets'], ['Cross-client leakage (T4)', 'Per-client security context, tests']] }],
+      ['Export exfiltration', 'Row limits, Purview labels, watermark, DLP'], ['Inference from aggregates', 'Small-cell suppression'], ['Pipeline abuse', 'Compiled DAGs, app schema only, budgets'], ['Cross-client leakage (T4)', 'Per-client security context, tests'], ['Retrieval existence leak', 'Permission pre-filter on chunk metadata'], ['Stale index permissions', 'Change events + re-check at source'], ['Injection via documents', 'Fenced, untrusted context; read-only tools'], ['Embedding / cache leakage', 'Classified embeddings; caches per principal set']] }],
     docs: [D('Attack vectors table', `${DESIGN}#attack-vectors-and-controls`)] }),
   N('supply', 'Supply chain', 'Pipeline', 'Packages and images, vetted on ingest', {
     build: 'oss', key: 'The registry covers typosquats, slopsquatting and compromised releases; it is paired with network deny and build gates for what it can\'t cover.',
@@ -605,6 +764,7 @@ const ROOT = N('keystone', 'Keystone', 'System', 'Internal AI app builder for th
 ]);
 
 // colour each subtree by its top-level concept
+(function keys(n, p) { n.key = p; n.children.forEach(k => keys(k, p === 'keystone' ? k.id : p + '/' + k.id)); })(ROOT, 'keystone');
 (function paint(n, c) { n.color = c || COLORS[n.id] || 'var(--accent)'; n.children.forEach(k => paint(k, c || COLORS[k.id])); })(ROOT);
 
 // ---------- Layout ----------
@@ -782,6 +942,7 @@ function panel(n) {
       <button class="widen">${appEl.classList.contains('wide') ? '⇥ Narrower' : '⇤ Wider'}</button></div>
     <h2>${esc(n.label)}</h2>
     ${o.build ? `<span class="badge-b">${BUILD[o.build]}</span>` : ''}
+    ${PLAIN[n.key] ? `<div class="plain"><b>In plain English</b>${esc(PLAIN[n.key])}</div>` : ''}
     ${o.key ? `<div class="key">★ ${esc(o.key)}</div>` : ''}
     <p>${esc(o.about || n.summary)}</p>
     ${o.preview ? `<h3>Live preview</h3><div class="pv-tabs">${o.preview.map((p, i) => `<button data-pv="${i}" aria-pressed="${i === 0}">${esc(p[0])}</button>`).join('')}</div>
