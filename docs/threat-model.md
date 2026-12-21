@@ -21,13 +21,13 @@ flowchart LR
         BFF[BFF]
         WRK[Workers]
         PUB[Publish service]
-        DS[Data service]
+        DS[PostgREST]
     end
-    subgraph B3["TB3: LLM provider"]
-        LLM["Foundry Claude<br/>(AWS: Bedrock)"]
+    subgraph B3["TB3: Model serving (in-cluster)"]
+        LLM["LiteLLM → vLLM + llm-d<br/>pinned open-weight models"]
     end
     subgraph B4["TB4: Sandbox (untrusted code)"]
-        SBX[ACA session]
+        SBX["agent-sandbox<br/>Kata microVM"]
     end
     subgraph B5["TB5: Supply chain"]
         REG[Internal registry]
@@ -51,29 +51,32 @@ flowchart LR
 
 | STRIDE | Threat | Control |
 |---|---|---|
-| S | Stolen session used to build or publish | Entra SSO + MFA, conditional access, short sessions (V12) |
+| S | Stolen session used to build or publish | Keycloak OIDC federated to Entra ID (SSO + MFA, conditional access), short sessions (V12) |
 | T | Tampered request publishes at a lower tier | Tier computed server-side from spec classification + audience, never from the client (ADR-0006) |
-| R | Builder denies creating a harmful app | Every prompt, tool call, dependency, publish and approval audited to Sentinel (AWS: Security Hub) (V14) |
+| R | Builder denies creating a harmful app | Every prompt, tool call, dependency, publish and approval audited to OpenSearch, forwarded to the SOC (V14) |
 | I | User reads another user's project | Project RBAC checked on every API call and every preview URL |
 | D | One user floods generation | Per-user quotas, concurrency limit at the queue, token budget per request (V13) |
 | E | Builder approves their own T2/T3 app | Approver must be a different identity from the builder; T3 needs security/CoE group membership |
 
-### 2. Platform → LLM (workers → Foundry)
+### 2. Platform → model serving (workers → LiteLLM → vLLM)
 
 | STRIDE | Threat | Control |
 |---|---|---|
-| S | Traffic sent to a spoofed endpoint | Private endpoint only (Private Link; AWS: PrivateLink), managed identity auth |
+| S | A workload other than the workers calls the models | LiteLLM requires per-service keys from OpenBao; Cilium allows only worker and eval namespaces to reach it; vLLM reachable only from LiteLLM |
 | T | **Prompt injection** in user text, files, package docs or data rows steers the agent | Tools only touch the project's own sandbox; no shell, network, SQL or cross-project tool exists; every tool argument validated server-side (V6, contracts/agent-tools.json) |
-| I | Secrets or confidential data sent to the model | No secrets in sandbox or prompts; optional DLP on prompts; zero data retention contract (V7, V11) |
-| D | Provider outage or quota exhaustion | Provisioned throughput, same-geo failover, degrade-by-rung (ADR-0002, ADR-0009) |
+| T | **Poisoned or backdoored model weights**; pickle files execute code on load | safetensors only, ModelScan, hash-pinned in Harbor, licence review, promotion only through the eval suite incl. safety cases (V15) |
+| I | Prompts and code retained outside the firm | Eliminated: no third-party processor. Langfuse logs stay in the stamp with retention limits (V11) |
+| I | One user's prompt leaks into another's output via shared KV cache | vLLM prefix cache only reuses identical token prefixes; per-project layers (4-6) never shared across projects |
+| D | GPU saturation or replica failure | Two replicas minimum, llm-d routing, LiteLLM queue + per-user budgets, degrade-by-rung (ADR-0012) |
+| E | Compromise of a GPU node | GPU node pool runs only vLLM; no sandbox or platform pods; Kubernetes node isolation + Gatekeeper policies |
 
-### 3. Platform → sandbox (workers → ACA session)
+### 3. Platform → sandbox (workers → agent-sandbox)
 
 | STRIDE | Threat | Control |
 |---|---|---|
 | T | Model writes outside the workspace (path traversal) | Path must resolve inside /workspace and a template extension point; checked by worker and sandbox |
-| E | **Sandbox escape** to the host | Hyper-V isolation (AWS: Firecracker microVM), non-root, read-only rootfs except /workspace, resource limits (V4, ADR-0003) |
-| I | **Exfiltration / SSRF** from generated code to internal services or metadata IP | Default-deny egress; only the internal registry reachable; metadata and RFC1918 blocked; isolated VNet (V5). **Spike to verify before pilot.** |
+| E | **Sandbox escape** to the host | Kata microVM per sandbox (own kernel), non-root, read-only rootfs except /workspace, resource limits, dedicated node pool (V4, ADR-0013) |
+| I | **Exfiltration / SSRF** from generated code to internal services, GPU nodes or metadata IP | Cilium default-deny egress with FQDN allowlist (DNS + registry only); metadata and RFC1918 blocked (V5). **Spike to verify before pilot.** |
 | D | Fork bomb, crypto mining | CPU/RAM/disk/time limits, idle timeout, per-user session caps (V13) |
 | E | Free-form commands | Only allowlisted commands (`AllowedCommand` in contracts/sandbox.ts) |
 
@@ -93,29 +96,29 @@ flowchart LR
 |---|---|---|
 | I | Preview JS steals platform or SSO cookies | Preview on a separate registrable domain; iframe `sandbox` attribute (V9) |
 | S | Preview URL shared with someone outside | 60-second signed token bound to the user, swapped for a preview-only cookie by the proxy (V9) |
-| E | Browser reaches the session pool directly | Only the proxy holds the managed identity for the pool |
+| E | Browser reaches a sandbox directly | Sandboxes accept traffic only from Envoy Gateway (Cilium policy); ext_authz verifies the signed token |
 
-### 6. Published app → data service → Postgres
+### 6. Published app → PostgREST → Postgres
 
 | STRIDE | Threat | Control |
 |---|---|---|
-| S | Request without a valid user | Ingress enforces Entra login before the app or data API (ADR-0007) |
-| I | **IDOR / cross-user reads** from buggy generated code | RLS compiled from the spec; identity set on the connection by the data service, not by app code (ADR-0004) |
-| T | SQL injection | No SQL from apps; filters validated against the spec and always bound as parameters |
-| I | Over-exposure of classified fields | Fields tagged by classification; responses filtered by caller clearance |
+| S | Request without a valid user | Envoy Gateway enforces OIDC login before the app or data API; PostgREST verifies the JWT again (ADR-0007) |
+| I | **IDOR / cross-user reads** from buggy generated code | RLS compiled from the spec; PostgREST sets role and JWT claims on the connection, not app code (ADR-0004) |
+| T | SQL injection | No SQL from apps; PostgREST checks column names against its schema cache and binds all values |
+| I | Over-exposure of classified fields | Column grants compiled from field classification; ungranted columns never returned |
 | T | Destructive schema change wipes data | Spec-diff migrations, plain-English confirm, backup, 30-day soft keep (ADR-0005) |
-| T | **Mass assignment**: client sets or changes the owner field to take over rows | Owner fields server-controlled; RLS `WITH CHECK` on writes; unknown fields rejected |
+| T | **Mass assignment**: client sets or changes the owner field to take over rows | Owner column DEFAULT = caller subject, no UPDATE grant unless a role allows it; RLS `WITH CHECK` on writes |
 | E | **Prompt-injected spec change widens access** or downgrades classification | Semantic validation (ownerField type, declared roles); widening and downgrades treated as destructive: user confirm + T2+ re-approval (ADR-0005) |
-| T | ORDER BY / filter injection | Sort and filter fields mapped to quoted identifiers from the spec; pattern-validated |
+| T | ORDER BY / filter injection | PostgREST resolves order/filter columns from its schema cache only |
 | D | One app starves a shared cluster | Per-app quotas on rows, storage and requests/min |
 
 ### 7. Publish pipeline
 
 | STRIDE | Threat | Control |
 |---|---|---|
-| T | Compromised dev sandbox output gets shipped | Rebuild from git commit + lockfile in a clean ephemeral builder; never ship from the sandbox (V10) |
-| T | Artifact swapped after build | cosign signature + SLSA provenance; ingress serves only signed versions (V10) |
-| I | Secrets hardcoded in code | gitleaks on every version; publish blocked on a hit; runtime values come from Key Vault (AWS: Secrets Manager) at the edge (V7) |
+| T | Compromised dev sandbox output gets shipped | Tekton rebuilds from the Forgejo commit + lockfile in a clean Kata pod; never ship from the sandbox (V10) |
+| T | Artifact swapped after build | Tekton Chains: cosign signature + SLSA provenance; gateway serves only verified versions (V10) |
+| I | Secrets hardcoded in code | gitleaks on every version; publish blocked on a hit; runtime values come from OpenBao via External Secrets (V7) |
 | E | Vulnerable code (XSS, broken auth) reaches users | SAST (Semgrep) + dependency scan gates; login and data access are platform-owned, so the highest-impact bugs can't be generated (V8) |
 
 ## Residual risks (accepted, monitored)
@@ -125,3 +128,4 @@ flowchart LR
 | Logic bugs in generated apps (wrong calculation, wrong workflow) | Can't be caught by gates; owner accountability via tiers | Owner, failure queue, user feedback |
 | Allowlisted package turns malicious between scans | Window limited by quarantine + continuous re-scan | Registry alerts, SBOM lookup of affected apps |
 | Insider with legitimate T3 access exports data via a built app | Same risk as any internal tool with that access | DLP, audit to SIEM, data API rate anomalies |
+| Unpatched self-run component (Postgres, Ceph, OpenBao, Keycloak, vLLM) | We chose to run them (ADR-0011) | Renovate + Argo CD, Trivy in Harbor, monthly patch window (V16) |

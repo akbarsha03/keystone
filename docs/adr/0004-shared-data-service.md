@@ -1,6 +1,6 @@
 # ADR-0004: Shared data service: schema per app, entity API, RLS
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The schema-per-app + RLS decision stands; the entity API is now PostgREST configured by the spec compiler, Postgres runs on CloudNativePG.
 - **Date:** 2026-12-21
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0001: Self-host Keystone in the firm's Azure tenant
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): Azure now supplies VMs, disks and network only; everything above runs as open-source components on Kubernetes.
 - **Date:** 2026-12-21
 
 ## Context

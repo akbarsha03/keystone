@@ -3,7 +3,7 @@
   "$id": "https://keystone.corp/schemas/entity-spec.schema.json",
   "title": "Keystone app entity spec",
   "$comment": "Server-side semantic checks, beyond this schema: (1) ownerField must reference a field of type user in the same entity; (2) every role in a rule must be declared in spec.roles; (3) refEntityId must reference an entity in this spec; (4) stable IDs are unique and immutable, new ones are platform-assigned; (5) no field classification may exceed spec.classification; (6) classification downgrades and any access-rule change that widens who can read or write are treated as destructive: they need the user's explicit confirmation and, at T2+, re-approval; (7) user-typed owner fields are server-controlled (set to the caller on create, changeable only by a role allowed by the update rule), and RLS policies are compiled with WITH CHECK so a written row must still satisfy the rule.",
-  "description": "The single source for an app's data model. The rung-2 generators emit UI from it, the data service builds the entity API from it, the platform diffs two versions of it to generate migrations, and RLS policies are compiled from its access rules. The LLM edits this spec via the update_entity_spec tool; it never writes SQL. See docs/design.md §8.",
+  "description": "The single source for an app's data model. The spec compiler turns it into the app's Postgres schema, column grants and RLS policies (served by PostgREST), the desired state Atlas diffs to plan migrations, and the input of the rung-2 generators. The LLM edits this spec via the update_entity_spec tool; it never writes SQL. See docs/design.md §8.",
   "type": "object",
   "required": [
     "specVersion",

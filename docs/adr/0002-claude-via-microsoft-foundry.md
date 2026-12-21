@@ -1,6 +1,6 @@
 # ADR-0002: Use Claude through Microsoft Foundry
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0012](0012-self-hosted-open-weight-llm.md)
 - **Date:** 2026-12-21
 
 ## Context

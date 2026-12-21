@@ -1,6 +1,6 @@
 # ADR-0005: Platform generates migrations from spec diffs
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The spec-diff decision stands; Atlas plans the diff from the compiled desired schema.
 - **Date:** 2026-12-21
 
 ## Context

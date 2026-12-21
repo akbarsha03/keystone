@@ -1,6 +1,6 @@
 # ADR-0008: Version every app in its own git repo
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The repo-per-app decision stands; Forgejo is the git host.
 - **Date:** 2026-12-21
 
 ## Context

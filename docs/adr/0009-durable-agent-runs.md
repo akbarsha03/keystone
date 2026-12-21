@@ -1,6 +1,6 @@
 # ADR-0009: Run agent loops as durable queued jobs
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0014](0014-temporal-durable-workflows.md)
 - **Date:** 2026-12-21
 
 ## Context

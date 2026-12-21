@@ -1,6 +1,6 @@
 # ADR-0010: One deployment stamp per geography
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The stamp decision stands; the GPU fleet and model weights are now inside each stamp, so LLM availability is part of stamp DR.
 - **Date:** 2026-12-21
 
 ## Context

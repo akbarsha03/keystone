@@ -2,10 +2,11 @@
  * Keystone sandbox interface (design.md §7).
  *
  * Kept deliberately thin so the runtime can be swapped without touching the
- * orchestrator: ACA dynamic sessions (default) <-> Kata on AKS (fallback)
- * (AWS: Fargate / Firecracker microVMs <-> Kata/Firecracker on EKS).
- * Lovable's lesson: thin orchestration over a managed sandbox took them from
- * ~15k to ~700 lines.
+ * orchestrator: kubernetes-sigs/agent-sandbox + Kata Containers (default) <->
+ * self-hosted E2B on Firecracker (fallback). Same on AKS or EKS; Kata needs
+ * nested-virt nodes (Azure Dv5/Ev5; AWS: .metal instances).
+ * agent-sandbox owns pools and lifecycle (SandboxTemplate, SandboxWarmPool,
+ * SandboxClaim), so this adapter stays a few hundred lines.
  */
 
 export type SessionId = string & { readonly __brand: "SessionId" };
@@ -29,7 +30,7 @@ export interface ExecResult {
 
 export interface SignedUrl {
   url: string; // https://p-{project}.keystone-preview.net/?t=...
-  expiresAt: Date; // short-lived (~60s); the proxy swaps it for a preview-only cookie
+  expiresAt: Date; // short-lived (~60s); Envoy ext_authz swaps it for a preview-only cookie
 }
 
 export interface Limits {
@@ -41,7 +42,7 @@ export interface Limits {
 }
 
 export interface Sandbox {
-  /** Take a warm session from the pool, or boot one, from a pre-baked template image. */
+  /** SandboxClaim against a SandboxWarmPool built from the pre-baked template image (in Harbor). */
   boot(project: ProjectId, templateRef: string, limits?: Partial<Limits>): Promise<SessionId>;
 
   /** Bring a session back for a project: reuse if alive, else boot + checkout the given commit. */

@@ -1,271 +1,177 @@
 openapi: 3.1.0
 info:
-  title: Keystone data service
+  title: Keystone app data API (PostgREST) - example app "vendor-contracts"
   version: 1.0.0
   description: |
-    Generic entity API for apps built on Keystone (design.md §8).
-    One Postgres schema per app and environment (app_{id}_dev / app_{id}_prod) in shared
-    PostgreSQL Flexible Server clusters (AWS: RDS / Aurora PostgreSQL).
-    Generated apps call this only through @corp/data-client, which forwards the user's
-    Entra ID token (AWS: IAM Identity Center / OIDC). No database credentials exist in
-    generated code. The service validates the token, checks app RBAC, validates the
-    query against the app's entity spec, sets the user's claims on the connection,
-    and Postgres row-level security (compiled from the spec's access rules) filters rows.
-    Fields above the caller's clearance are removed from responses.
+    Every Keystone app's data API is served by PostgREST over that app's Postgres schema
+    (design.md §8). This file documents the surface for the example app in
+    contracts/entity-spec.schema.json; PostgREST generates the equivalent OpenAPI for
+    every app schema automatically, so there is no hand-written per-app API.
+
+    How a request is authorized:
+    1. Envoy Gateway authenticates the user (OIDC via Keycloak, federated to Entra ID)
+       and forwards a JWT.
+    2. PostgREST verifies the JWT and switches to the app role named in its claims
+       (SET LOCAL ROLE), exposing the claims as request.jwt.claims.
+    3. Column grants (compiled from field classifications) and RLS policies with
+       WITH CHECK (compiled from the spec's access rules) decide what the user may read
+       and write. Owner columns default to the caller's subject and are not updatable
+       unless a role allows it.
+    4. Filter and order column names are checked against PostgREST's schema cache and
+       values are always bound parameters, so there is no SQL injection surface.
+
+    Generated apps call this only through @corp/data-client (a postgrest-js wrapper).
+    Migrations are not part of this API: the platform plans them with Atlas (§8).
 servers:
-  - url: https://data.keystone.corp/v1
-    description: Private endpoint, reachable only through the app ingress
+  - url: https://data.apps.keystone.corp
+    description: Private, reachable only through Envoy Gateway
 security:
-  - entra: []
+  - oidc: []
 tags:
-  - name: records
-    description: CRUD on an app's entity records, RLS-filtered per user
-  - name: spec
-    description: Read the app's entity spec
-  - name: platform
-    description: Platform-only operations (orchestrator, publish service)
+  - name: Contract
+    description: Records of the Contract entity (RLS-filtered per user)
 paths:
-  /apps/{appId}/{env}/entities/{entity}:
+  /Contract:
     parameters:
-      - $ref: '#/components/parameters/appId'
-      - $ref: '#/components/parameters/env'
-      - $ref: '#/components/parameters/entity'
+      - $ref: '#/components/parameters/profile'
     get:
-      tags: [records]
-      summary: List records (RLS-filtered)
-      operationId: listRecords
+      tags: [Contract]
+      summary: List contracts the caller may read
+      operationId: listContracts
       parameters:
-        - name: filter
+        - name: select
           in: query
-          description: 'Field filters as field:op:value, e.g. renewalDate:lt:2027-01-31. Fields and ops are validated against the spec; values are always bound parameters.'
-          schema: { type: array, items: { type: string } }
-          style: form
-          explode: true
-        - name: sort
+          description: Columns to return, e.g. id,vendor,renewalDate. Ungranted columns are an error.
+          schema: { type: string }
+        - name: renewalDate
           in: query
-          description: Field name with optional '-' for descending. Must match a field the caller may read in the spec; mapped to a quoted identifier taken from the spec, never from the raw input.
-          schema: { type: string, pattern: '^-?[A-Za-z][A-Za-z0-9]{0,40}$', example: '-renewalDate' }
+          description: 'PostgREST filter, operator.value, e.g. lt.2027-01-31'
+          schema: { type: string, pattern: '^(eq|neq|lt|lte|gt|gte|is)\.' }
+        - name: vendor
+          in: query
+          description: 'PostgREST filter, e.g. ilike.*acme*'
+          schema: { type: string, pattern: '^(eq|neq|like|ilike|in)\.' }
+        - name: order
+          in: query
+          description: 'column.asc|desc, column must exist in the schema cache'
+          schema: { type: string, pattern: '^[A-Za-z][A-Za-z0-9]{0,40}\.(asc|desc)$', example: renewalDate.desc }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
-        - name: cursor
+        - name: offset
           in: query
-          schema: { type: string }
+          schema: { type: integer, minimum: 0 }
       responses:
         '200':
-          description: Page of records
+          description: Rows the caller may see
           content:
             application/json:
               schema:
-                type: object
-                required: [items]
-                properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/Record' } }
-                  nextCursor: { type: [string, 'null'] }
-        '400': { $ref: '#/components/responses/Problem' }
-        '401': { $ref: '#/components/responses/Problem' }
-        '403': { $ref: '#/components/responses/Problem' }
-        '429': { $ref: '#/components/responses/Problem' }
+                type: array
+                items: { $ref: '#/components/schemas/Contract' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
     post:
-      tags: [records]
-      summary: Create a record
-      operationId: createRecord
+      tags: [Contract]
+      summary: Create a contract (owner is set to the caller by the database)
+      operationId: createContract
       parameters:
-        - $ref: '#/components/parameters/idempotencyKey'
+        - name: Prefer
+          in: header
+          schema: { type: string, enum: ['return=representation', 'return=minimal'] }
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RecordInput' }
+            schema: { $ref: '#/components/schemas/ContractInput' }
       responses:
         '201':
           description: Created
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Record' }
-        '400': { $ref: '#/components/responses/Problem' }
-        '403': { $ref: '#/components/responses/Problem' }
-        '422': { $ref: '#/components/responses/Problem' }
-  /apps/{appId}/{env}/entities/{entity}/{recordId}:
-    parameters:
-      - $ref: '#/components/parameters/appId'
-      - $ref: '#/components/parameters/env'
-      - $ref: '#/components/parameters/entity'
-      - name: recordId
-        in: path
-        required: true
-        schema: { type: string, format: uuid }
-    get:
-      tags: [records]
-      summary: Get one record
-      operationId: getRecord
-      responses:
-        '200':
-          description: Record
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Record' }
-        '404': { $ref: '#/components/responses/Problem' }
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Contract' }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
     patch:
-      tags: [records]
-      summary: Update fields of a record
-      operationId: updateRecord
+      tags: [Contract]
+      summary: Update contracts matching the filter (RLS USING + WITH CHECK apply)
+      operationId: updateContracts
       parameters:
-        - name: If-Match
-          in: header
+        - name: id
+          in: query
           required: true
-          description: Record version for optimistic concurrency
-          schema: { type: string }
+          description: 'Row filter, e.g. eq.<uuid>. Bulk updates without a filter are rejected (db-max-rows / pre-request check).'
+          schema: { type: string, pattern: '^eq\.' }
       requestBody:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/RecordInput' }
+            schema: { $ref: '#/components/schemas/ContractInput' }
       responses:
-        '200':
-          description: Updated
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/Record' }
-        '403': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-        '412': { $ref: '#/components/responses/Problem' }
+        '204': { description: Updated }
+        '400': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
     delete:
-      tags: [records]
-      summary: Delete a record (soft delete, kept 30 days)
-      operationId: deleteRecord
+      tags: [Contract]
+      summary: Delete contracts matching the filter (soft delete, kept 30 days)
+      operationId: deleteContracts
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { type: string, pattern: '^eq\.' }
       responses:
         '204': { description: Deleted }
-        '403': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-  /apps/{appId}/{env}/spec:
-    parameters:
-      - $ref: '#/components/parameters/appId'
-      - $ref: '#/components/parameters/env'
-    get:
-      tags: [spec]
-      summary: Current entity spec for this environment
-      operationId: getSpec
-      responses:
-        '200':
-          description: Entity spec (contracts/entity-spec.schema.json)
-          content:
-            application/json:
-              schema: { type: object }
-        '403': { $ref: '#/components/responses/Problem' }
-        '404': { $ref: '#/components/responses/Problem' }
-  /apps/{appId}/migrations/plan:
-    parameters:
-      - $ref: '#/components/parameters/appId'
-    post:
-      tags: [platform]
-      summary: Plan a migration from the current prod spec to a proposed spec (platform-only)
-      description: Called by the orchestrator and publish service, never by apps. Diffs specs by stable IDs and returns the changes with plain-English impact for destructive ones.
-      operationId: planMigration
-      security:
-        - platform: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [proposedSpec]
-              properties:
-                proposedSpec: { type: object }
-      responses:
-        '200':
-          description: Migration plan
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/MigrationPlan' }
-        '403': { $ref: '#/components/responses/Problem' }
-        '422': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Error' }
 components:
   securitySchemes:
-    entra:
+    oidc:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: End-user Entra ID access token, forwarded by @corp/data-client via the app ingress.
-    platform:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: Workload identity token of a Keystone platform service (AWS - IRSA role).
+      description: User JWT issued by Keycloak (federated to Entra ID; AWS - IAM Identity Center), attached by Envoy Gateway.
   parameters:
-    appId:
-      name: appId
-      in: path
-      required: true
-      schema: { type: string, pattern: '^[a-z0-9-]{3,40}$' }
-    env:
-      name: env
-      in: path
-      required: true
-      description: dev is preview data (model-generated samples); prod is the published app's data.
-      schema: { type: string, enum: [dev, prod] }
-    entity:
-      name: entity
-      in: path
-      required: true
-      schema: { type: string }
-    idempotencyKey:
-      name: Idempotency-Key
+    profile:
+      name: Accept-Profile
       in: header
-      required: false
-      schema: { type: string, maxLength: 64 }
+      required: true
+      description: App schema. Use Content-Profile on writes. Preview uses _dev, published app uses _prod.
+      schema: { type: string, enum: [app_vendor_contracts_dev, app_vendor_contracts_prod] }
   schemas:
-    Record:
+    Contract:
       type: object
-      required: [id, version, fields]
+      required: [id, vendor, renewalDate, owner]
       properties:
         id: { type: string, format: uuid }
-        version: { type: string, description: ETag for If-Match }
-        createdBy: { type: string }
+        vendor: { type: string }
+        value: { type: [number, 'null'], description: 'Confidential: only returned to roles granted the column' }
+        renewalDate: { type: string, format: date }
+        owner: { type: string, description: 'IdP subject of the owner; defaults to the caller' }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
-        fields:
-          type: object
-          additionalProperties: true
-          description: Keyed by field name; fields the caller may not see are omitted.
-    RecordInput:
+    ContractInput:
       type: object
-      description: |
-        Only fields declared in the spec are accepted (unknown keys rejected). Owner (user-typed)
-        fields named in an ownerField rule are server-controlled: set to the caller on create, and
-        changes refused unless the caller passes the entity's update rule via a role. RLS policies
-        carry WITH CHECK, so the written row must still satisfy the access rule.
-      required: [fields]
+      additionalProperties: false
+      description: Only granted, spec-declared columns are writable; owner is not in this schema because the database sets it.
       properties:
-        fields: { type: object, additionalProperties: true }
-    MigrationPlan:
+        vendor: { type: string }
+        value: { type: number }
+        renewalDate: { type: string, format: date }
+    Error:
       type: object
-      required: [changes, requiresConfirmation]
+      description: PostgREST error body
+      required: [code, message]
       properties:
-        requiresConfirmation: { type: boolean }
-        changes:
-          type: array
-          items:
-            type: object
-            required: [kind, target, destructive]
-            properties:
-              kind: { type: string, enum: [add_entity, add_field, rename_field, rename_entity, change_type, drop_field, drop_entity, change_access] }
-              target: { type: string, description: Stable ID of the entity or field }
-              destructive: { type: boolean, description: 'True for drops, renames, type changes, classification downgrades and any change_access that widens access.' }
-              impact: { type: string, example: 'Deletes Owner for 1,240 records' }
-    Problem:
-      type: object
-      description: RFC 9457 problem details
-      required: [type, title, status]
-      properties:
-        type: { type: string }
-        title: { type: string }
-        status: { type: integer }
-        detail: { type: string }
+        code: { type: string, example: '42501' }
+        message: { type: string }
+        details: { type: [string, 'null'] }
+        hint: { type: [string, 'null'] }
   responses:
-    Problem:
-      description: Error (RFC 9457 problem details)
+    Error:
+      description: PostgREST error
       content:
-        application/problem+json:
-          schema: { $ref: '#/components/schemas/Problem' }
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

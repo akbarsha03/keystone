@@ -1,6 +1,6 @@
 # ADR-0003: Run generated code in ACA dynamic sessions
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0013](0013-agent-sandbox-kata.md)
 - **Date:** 2026-12-21
 
 ## Context

@@ -1,6 +1,6 @@
 # ADR-0007: One shared host for all published apps
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The shared-host decision stands; Ceph RGW + Envoy Gateway (OIDC via Keycloak) replace Blob + the managed ingress.
 - **Date:** 2026-12-21
 
 ## Context
