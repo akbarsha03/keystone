@@ -1,6 +1,6 @@
 # ADR-0006: Tiered publish governance (T0-T3)
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0019](0019-external-audience-tier.md): adds a T4 external tier; and by [ADR-0018](0018-pipelines-airflow-spark.md): scheduled pipelines at T2+ need approval.
 - **Date:** 2026-12-21
 
 ## Context

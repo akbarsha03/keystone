@@ -1,5 +1,5 @@
 {
-  "description": "Tool definitions (OpenAI-compatible function calling, served through LiteLLM to the managed model APIs) that the Keystone orchestrator exposes to the coder model (design.md §6). Every argument is re-validated server-side: paths must resolve inside /workspace and an extensionPoint of the template, sizes are capped, dependencies are checked against the registry allowlist. There is deliberately no shell, network, SQL or cross-project tool.",
+  "description": "Tool definitions (OpenAI-compatible function calling, served through LiteLLM to the managed model APIs) that the Keystone orchestrator exposes to the coder model (design.md \u00a76). Every argument is re-validated server-side: paths must resolve inside /workspace and an extensionPoint of the template, sizes are capped, dependencies are checked against the registry allowlist. There is deliberately no shell, network or cross-project tool. Data tools are served by the connector MCP servers through the worker, read-only, row-limited and in the builder's own identity; they return metadata and metric results to the renderer, not raw rows to the model (design.md \u00a76, \u00a78). write_file / edit_file / delete_file / add_dependency apply to the custom (Next.js) variant only.",
   "tools": [
     {
       "type": "function",
@@ -146,6 +146,171 @@
                 "build",
                 "all"
               ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "write_view",
+        "description": "Create or replace an OpenUI Lang view file of a data or functional app. Only components from the @corp/ui catalog are allowed; data is bound by metric or entity reference, never inline values.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "path",
+            "openui"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^views/[a-z0-9-]+\\.oui$"
+            },
+            "openui": {
+              "type": "string",
+              "maxLength": 20000
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "list_metrics",
+        "description": "Search the certified (and, at T0-T1, draft) metrics the project's bindings allow. Returns names, descriptions, dimensions, grain, owner and certification state.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "query"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "describe_dataset",
+        "description": "Describe a bound dataset from OpenMetadata: columns, types, PII tags, owner, freshness. Sample rows only if the classification allows.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "dataset"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "dataset": {
+              "type": "string"
+            },
+            "sampleRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 5
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "query_metric",
+        "description": "Run a Cube metric query in the builder's identity to check the binding renders. Result goes to the preview; the model receives row count, shape and errors only.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "measures"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "measures": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "maxItems": 10
+            },
+            "dimensions": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 5
+            },
+            "filters": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            },
+            "timeDimension": {
+              "type": "object"
+            },
+            "limit": {
+              "type": "integer",
+              "maximum": 5000
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "preview_sql",
+        "description": "T0-T1 only. Validate (SQLGlot: SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap) and run an exploratory query. Never a publishing path: promote to a metric for T2+.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "connector",
+            "sql"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "connector": {
+              "type": "string"
+            },
+            "sql": {
+              "type": "string",
+              "maxLength": 8000
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "update_pipeline_spec",
+        "description": "Create or change the app's pipeline spec (sources, SQL / dbt transforms, schedule, outputs, budget). The DAG factory compiles it; outputs can only target the app's lakehouse schema.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "spec"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "spec": {
+              "type": "object"
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 500
             }
           }
         }

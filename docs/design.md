@@ -1,6 +1,6 @@
 # Keystone: System Design
 
-> Take-home design for EY (principal engineer). **Keystone** is an internal-only, enterprise AI app builder in the style of Lovable: employees describe an internal tool in chat and get a working, governed, hosted app.
+> Take-home design for EY (principal engineer). **Keystone** is an internal-only, enterprise AI app builder in the style of Lovable: employees describe what they need in chat and get a working, governed, hosted app. Most of what they build are **data apps** (dashboards and trend analysis over the firm's lakehouse and warehouses) and **functional apps** (forms and input systems); audiences include finance heads and, later, their clients.
 > Not public. **Open-source stack in the firm's own tenant; LLMs consumed as managed APIs** (Azure AI Foundry, AWS Bedrock, OpenRouter for non-confidential work) behind a self-run LiteLLM gateway.
 > Date: 2026-12-21 · Infrastructure: **Azure**, with the AWS equivalent in brackets as `(AWS: …)` wherever a cloud resource is named. Everything above the VM layer is open source and identical on both; the LLM is a managed API on either.
 
@@ -10,7 +10,7 @@
 
 ### The one idea
 
-**The platform guarantees what the LLM can't be trusted to get right.** Login is enforced at the gateway, data access through row-level security in Postgres, schema changes come from a spec diff, secrets come from the vault, and dependencies from an allowlisted registry. The LLM only writes UI and app logic inside those rails, so a wrong output stays a quality problem and never becomes a security incident.
+**The platform guarantees what the LLM can't be trusted to get right.** Login is enforced at the gateway; warehouse data is read **as the viewer** through certified connectors and governed metrics; app data goes through row-level security in Postgres; schema changes come from a spec diff, pipelines from a pipeline spec, secrets from the vault, and dependencies from an allowlisted registry. The LLM writes **views, specs and metric queries** inside those rails, renders only components we own, and never handles the numbers, so a wrong output stays a quality problem and never becomes a security incident or a wrong figure on a CFO's desk.
 
 ### Design principles
 
@@ -19,6 +19,8 @@
 3. **Templates do four jobs:** lower cost, higher quality (tested base), resilience (rungs 1-2 work with no LLM) and a hedge against model and price changes (the more the generator writes, the less the model matters).
 4. **Open source for what we run, managed APIs for what we can't; build only the product.** Every commodity layer we operate is a proven OSS project; models are consumed, never hosted. Custom code is limited to what makes Keystone Keystone: the orchestrator workflows, the spec compiler, the tools, the policies, the templates.
 5. **Measured gates, not dates.** Rollout phases, model changes and template changes all pass numeric exit criteria.
+6. **Specs, not code; metrics, not SQL.** The model describes views (OpenUI Lang), entities, pipelines and metric queries; trusted compilers and renderers turn them into what runs. Every number on screen traces to a certified metric, a query, a source and an as-of time.
+7. **Query data where it lives, as the person looking.** No copies of finance data in Keystone; the warehouse's own row and column policies decide what each viewer sees.
 
 ### Scale assumptions (design point)
 
@@ -28,7 +30,9 @@
 | Daily active builders | ~2k | 10× |
 | Concurrent generation sessions (peak) | ~200 | 10× |
 | Published apps | ~5k | 10× |
-| AI turns per day | ~16k (2k builders × ~8 turns) | 10× |
+| AI turns per day | ~16k (2k builders × ~8 turns); ~90% on OpenUI apps | 10× |
+| Dashboard views per day | ~15k, ~6 queries each, ~80% served from the semantic-layer cache | 10× |
+| Scheduled pipelines | ~600 daily (about 20% of data apps) | 10× |
 
 About 1% of Lovable's sandbox scale (20k concurrent). A modest warm pool and reserved API quota cover year 1.
 
@@ -38,7 +42,7 @@ We run every layer of the platform on open source. We do **not** run models: a G
 
 | We gain | We pay |
 |---|---|
-| **No GPU fleet**: ~$0.17M/yr of tokens in year 1 instead of a ~$0.95M/yr GPU floor, and no ML-infrastructure team | **A processor sees prompts and code**: covered by the enterprise agreement (no training on our data, private endpoints, region pinned); Confidential and PII never go to OpenRouter |
+| **No GPU fleet**: ~$0.08M/yr of tokens in year 1 (OpenUI apps; ~$0.17M if every app were generated Next.js) instead of a ~$0.95M/yr GPU floor, and no ML-infrastructure team | **A processor sees prompts and code**: covered by the enterprise agreement (no training on our data, private endpoints, region pinned); Confidential and PII never go to OpenRouter |
 | **Frontier model quality** on long multi-file edits, and new models as soon as providers ship them | **Provider dependence**: outages, rate limits and deprecations on their schedule; LiteLLM fails over Foundry ↔ Bedrock |
 | **Pay per use**: cost follows turns, and every token a template avoids is money saved | **Cost scales with usage**: LiteLLM budgets per user, route and BU; templates and prompt caching are the main levers (§10) |
 | **Portability kept**: one OpenAI-compatible API through LiteLLM; switching provider is config | **We still run stateful systems** (Postgres, object storage, secrets, workflows): +2 engineers (§13) |
@@ -62,6 +66,10 @@ Decision owner: product. Recorded in [ADR-0011](adr/0011-open-source-first-stack
 | Versions | **Forgejo**, one git repo per app | JSON snapshots | Template upgrades become merges; eject = clone; tamper-evident |
 | Eject | One-way into the normal SDLC | Two-way sync | Off-platform edits break every platform guarantee |
 | Residency | One self-contained **deployment stamp** per geography | Global multi-region | Apps, data and models never cross a stamp |
+| App rendering | **OpenUI Lang** on our `@corp/ui` catalog by default; CopilotKit + AG-UI copilot; Next.js generation as the custom variant ([ADR-0016](adr/0016-app-types-and-openui.md)) | Generate React for every app; buy a BI copilot | No generated code in most apps, ~2.7× fewer tokens per turn, covers input apps too |
+| Data access | **Query in place** through certified connectors (Trino, ADBC) and the **Cube** semantic layer, as the viewer ([ADR-0017](adr/0017-data-connectivity-and-semantic-layer.md)) | Copy data into Keystone; LLM writes raw SQL anywhere | One metric definition, warehouse policies apply, no duplicated regulated data |
+| Pipelines | **Our Airflow** compiles pipeline specs to DAGs; compute runs on Databricks / Fabric (AWS: EMR); Spark operator only as fallback ([ADR-0018](adr/0018-pipelines-airflow-spark.md)) | Our Spark for everything; each platform's scheduler | Data never leaves its platform; one approval and audit model |
+| External audience | **T4 tier**: read-only data apps, Entra External ID, per-client row security ([ADR-0019](adr/0019-external-audience-tier.md)) | Copy dashboards into a client portal | Same governance, shipped after the internal pilot |
 
 ### Open-source stack and infrastructure glossary
 
@@ -96,11 +104,18 @@ Everything in the first two columns is identical on any cloud; only the last col
 | LLM tracing | **Langfuse** (MIT core) | — |
 | Evals | **promptfoo** (MIT) | — |
 | Generators, AST edits | **Plop**, **ts-morph** (MIT) | — |
+| Generative UI | **OpenUI Lang** + renderer (Thesys, open source; licence to confirm with OSPO) on `@corp/ui`; **CopilotKit** + **AG-UI** (MIT) for in-app copilots | — |
+| Semantic layer | **Cube** core (Apache-2): metrics, caching, pre-aggregations, row security | Cube Store on managed disks |
+| Query federation, drivers | **Trino** (Apache-2); **ADBC / Arrow Flight SQL** (Apache-2); **SQLGlot** (MIT) for SQL validation | Databricks SQL, Snowflake, Fabric / Synapse (AWS: Redshift, Athena) |
+| Catalog, lineage | **OpenMetadata** (Apache-2), synced from Unity Catalog / Purview | Microsoft Purview (AWS: DataZone / Glue Catalog) |
+| Orchestration | **Apache Airflow** (Apache-2), **dbt Core** (Apache-2) | Metadata DB on CloudNativePG |
+| Spark | Databricks Jobs / Fabric Spark first; **Spark operator** (Apache-2) as fallback | Azure Databricks (AWS: EMR) |
+| Lakehouse tables | **Delta Lake** / **Apache Iceberg** (Apache-2) | ADLS Gen2 (AWS: S3) |
 | Builder UI | **Next.js**, Monaco (MIT) | — |
 
-**What stays custom (the product):** Temporal workflow and activity code (the agent loop, publish, lifecycle), the **spec compiler** (entity spec → SQL schema, RLS policies, grants, PostgREST config, Atlas desired state), the agent tools, Rego policies, the template catalog with its generators and context cards, and the builder UI.
+**What stays custom (the product):** Temporal workflow and activity code (the agent loop, publish, lifecycle), the **spec compiler** (entity spec → SQL schema, RLS policies, grants, PostgREST config, Atlas desired state), the agent tools, Rego policies, the template catalog with its generators and context cards, the builder UI, the **`@corp/ui` component catalog** that OpenUI renders, the **pipeline-spec → DAG factory**, the **connector MCP servers**, and the metric certification workflow.
 
-**Not replaced:** the corporate identity provider (Entra ID). It is the firm's system of record for people; Keycloak federates to it.
+**Not replaced:** the corporate identity provider (Entra ID), and the firm's **data platforms** (Databricks, Snowflake, Fabric, Purview / Unity Catalog). Keystone connects to them; it does not become a second data platform.
 
 **Not self-hosted:** the LLM. Models are managed APIs ([ADR-0015](adr/0015-managed-llm-apis.md)); LiteLLM is the only thing we run on that path.
 
@@ -116,7 +131,7 @@ Everything in the first two columns is identical on any cloud; only the last col
 
 ### Who builds
 
-**Primary persona: non-technical staff** (consultants, ops, HR, finance) building internal tools. They can describe what they want but can't review code. **Secondary: engineers**, who get "view code" and a one-way **eject** (§11).
+**Primary persona: non-technical staff** (finance, consultants, ops, HR) building dashboards, trend analyses and input apps; **audiences** are their teams, finance heads and, through the T4 tier, the firm's clients. They can describe what they want but can't review code. **Secondary: engineers**, who get "view code" and a one-way **eject** (§11).
 
 Consequences of that choice:
 - Every safety property is a platform guarantee (login, data access, secrets, dependencies).
@@ -125,21 +140,32 @@ Consequences of that choice:
 
 ### Scope
 
-In: **prompt → generated React app → live preview → iterate in chat → versions → governed publish → app lifecycle.**
-Later (one line each in the deck): multiplayer editing, two-way git sync, chargeback billing, custom server-side functions, enterprise data connectors (SharePoint, Snowflake, read-only).
+In: **prompt → data app or functional app on certified data → live preview → iterate in chat → versions → governed publish → schedules, alerts and exports → app lifecycle.**
+Later (one line each in the deck): multiplayer editing, two-way git sync, chargeback billing, write-back to ERP / HR systems, builder-added connectors.
+
+### App types
+
+| | **Data app** | **Functional app** | **Custom app** (variant) |
+|---|---|---|---|
+| What it is | Dashboards, trend analysis, variance and KPI reports | Input systems: forms, data capture, approvals, trackers | Anything the component catalog can't express |
+| Data | Firm's lakehouse / warehouse, queried in place via the semantic layer (§8) | Keystone Postgres via PostgREST, synced to the lakehouse (§8) | Either |
+| Heavy processing | Airflow pipeline → Spark / SQL on the data platform | — | — |
+| The model writes | OpenUI Lang view + metric queries (+ pipeline spec) | OpenUI Lang view + entity spec | React code (Next.js template ladder, §10) |
+| Runs as | Trusted renderer, no generated code | Trusted renderer, no generated code | Signed build of generated code (§7, §11) |
+| Share of apps (assumption) | ~60% | ~30% | ~10% |
 
 ### Core user journey
 
 ```mermaid
 flowchart LR
-    A["Create project<br/>pick data classification"] --> B["Describe app in chat"]
+    A["Create project<br/>app type + data classification"] --> A2["Bind certified data<br/>metrics, datasets or forms"] --> B["Describe app in chat"]
     B --> C["Template match + generate<br/>preview in seconds"]
     C --> D["Iterate in chat<br/>or visual edit"]
     D --> C
-    D --> E{"Publish tier<br/>T0-T3"}
+    D --> E{"Publish tier<br/>T0-T4"}
     E --> F["Gates + approvals"]
     F --> G["Live on *.apps.keystone.corp<br/>behind SSO"]
-    G --> H["Lifecycle: owner, upgrades,<br/>archive, eject"]
+    G --> H["Lifecycle: owner, schedules,<br/>alerts, exports, archive"]
 ```
 
 ---
@@ -161,6 +187,7 @@ flowchart TB
     subgraph PL["Platform layer"]
         direction LR
         BFF["Next.js BFF<br/>builder UI · SSE"]
+        RT["App runtime<br/>OpenUI renderer · copilot"]
         TMP["Temporal workflows<br/>agent turn · publish · lifecycle"]
         SC["Spec compiler<br/>schema · RLS · grants"]
         OPA["OPA<br/>publish tiers"]
@@ -172,7 +199,19 @@ flowchart TB
         PROV["Azure AI Foundry (AWS: Bedrock)<br/>OpenRouter: non-confidential only"]
     end
 
-    subgraph SBL["Untrusted layer"]
+    subgraph DAL["Data access layer"]
+        direction LR
+        CUBE["Cube<br/>metrics · cache · row security"]
+        CONN["Connectors<br/>Trino · ADBC · MCP tools"]
+        AF["Airflow<br/>pipeline spec → DAG"]
+    end
+
+    subgraph FDP["Firm data platforms - queried in place"]
+        direction LR
+        LAKE[("Databricks · Snowflake · Fabric<br/>(AWS: Redshift, EMR)")]
+    end
+
+    subgraph SBL["Untrusted layer - custom-app variant"]
         direction LR
         SBX["agent-sandbox + Kata<br/>microVM per project"]
     end
@@ -196,6 +235,8 @@ flowchart TB
     GWL -->|"published apps · data API"| DL
     PL -->|"prompts, no secrets"| AIL
     PL -->|"files only"| SBL
+    PL -->|"views · metric queries"| DAL
+    DAL -->|"as the viewer · jobs as the app"| FDP
     PL -->|"versions · state"| DL
     SBL -->|"egress: registry only"| SHL
     SHL -->|"signed artifacts"| DL
@@ -221,6 +262,11 @@ flowchart LR
         subgraph SBX["Sandbox node pool - Kata microVMs"]
             S1["agent-sandbox<br/>per project: files + Vite"]
         end
+        RT["App runtime<br/>OpenUI renderer, CopilotKit"]
+        CUBE["Cube<br/>semantic layer + cache"]
+        CONN["Connectors<br/>Trino, ADBC, MCP tools"]
+        AF["Airflow<br/>DAG factory"]
+        SPK["Spark operator<br/>fallback compute"]
         PREV["Preview route<br/>*.keystone-preview.net<br/>ext_authz token check"]
         REST["PostgREST<br/>entity API"]
         VK[("Valkey<br/>progress streams")]
@@ -231,6 +277,10 @@ flowchart LR
         BAO[("OpenBao")]
         TEK["Tekton + Chains<br/>clean builds, provenance"]
         REG[("Verdaccio + Harbor<br/>allowlisted packages, images")]
+    end
+
+    subgraph FDP["Firm data platforms - queried in place"]
+        LAKE[("Databricks, Snowflake, Fabric<br/>Unity Catalog, Purview<br/>(AWS: Redshift, EMR)")]
     end
 
     subgraph EXT["Managed LLM APIs - enterprise agreement"]
@@ -254,6 +304,10 @@ flowchart LR
     APPU --> GW
     GW --> CEPH
     GW --> REST --> APPDB
+    GW --> RT --> CUBE --> CONN -->|"viewer's own token (OBO)"| LAKE
+    WRK -->|"schemas, metric defs"| CONN
+    WRK --> AF -->|"job as app principal"| LAKE
+    AF --> SPK
     BAO --> GW
 ```
 
@@ -279,7 +333,7 @@ sequenceDiagram
     W->>L: router model: classify + select files
     loop agent loop (each tool call = one activity, retried by Temporal)
         W->>L: coder model stream (shared prefix hits the provider prompt cache)
-        L-->>W: tool call (edit_file / add_dependency / update_entity_spec / run_check)
+        L-->>W: tool call (write_view / query_metric / edit_file / update_entity_spec / ...)
         W->>W: validate args (path, size, allowlist, spec semantics)
         W->>S: apply
         W->>V: progress event
@@ -290,6 +344,8 @@ sequenceDiagram
     W->>G: git commit (prompt as message) + version row
     T-->>B: workflow complete
 ```
+
+**OpenUI apps skip the sandbox:** the apply step writes the view file to the repo and the builder UI re-renders it in the trusted runtime, with live data through the same Cube path a viewer uses (the builder's own identity, row-limited). The sandbox steps apply to the custom-app variant only.
 
 **Failure handling comes from Temporal:** every tool call is an activity with its event history, so a crashed worker's workflow resumes on another worker at the last completed step; activities are idempotent, keyed by op ID. Per-user concurrency limits are Temporal task-queue and workflow-ID rules. A user who reconnects sends `Last-Event-ID` and gets missed events from the Valkey stream.
 
@@ -305,13 +361,19 @@ erDiagram
     MESSAGE ||--o| VERSION : produces
     PROJECT ||--o{ DEPLOYMENT : publishes
     PROJECT }o--|| TEMPLATE : "built from"
+    PROJECT ||--o{ DATA_BINDING : reads
+    DATA_BINDING }o--|| CONNECTOR : "through"
+    PROJECT ||--o{ PIPELINE : schedules
 
     USER { uuid id string idp_subject string email }
-    PROJECT { uuid id uuid owner_id uuid backup_owner_id string classification string tier string template_ref string git_repo string state }
+    PROJECT { uuid id uuid owner_id uuid backup_owner_id string app_type string classification string tier string template_ref string git_repo string state }
     MESSAGE { uuid id uuid project_id string role text content jsonb tool_calls string workflow_id }
     VERSION { uuid id uuid project_id int number string commit_sha uuid message_id }
     DEPLOYMENT { uuid id uuid project_id uuid version_id string env string provenance_ref timestamp created_at }
     TEMPLATE { string id string version string registry_ref }
+    DATA_BINDING { uuid id uuid project_id string connector_id string dataset_or_metric string access_mode }
+    CONNECTOR { string id string platform string owner string certified_by string secret_ref }
+    PIPELINE { uuid id uuid project_id string spec_ref string schedule string service_principal decimal budget_usd }
 ```
 
 ### Deployment stamps (residency)
@@ -353,7 +415,19 @@ flowchart TB
 
 **Prompt caching** is done by the provider: cached input is billed at a fraction of the input price, so the shared prefix layers (§10) are paid in full once per cache lifetime instead of on every request.
 
-Edit protocol (tool calling, OpenAI-compatible): `write_file`, `edit_file` (search/replace), `delete_file`, `add_dependency` (allowlist-checked), `update_entity_spec` (data model changes go through the spec, never SQL), `run_check`. Definitions in [contracts/agent-tools.json](../contracts/agent-tools.json). Every argument is validated server-side.
+### What the agent writes, per app type
+
+| App type | Agent output | Compiled or rendered by |
+|---|---|---|
+| Data app | OpenUI Lang view + `query_metric` references (+ pipeline spec) | `@corp/ui` renderer, Cube, DAG factory |
+| Functional app | OpenUI Lang view + entity spec | `@corp/ui` renderer, spec compiler, PostgREST |
+| Custom app | React / TypeScript files | Sandbox, then the clean Tekton build |
+
+**The model reasons over metadata, not rows.** Data tools give it metric and dataset descriptions, column types, owners and PII tags (from Cube and OpenMetadata) and at most a few sample rows where the classification allows. Query results flow straight from Cube to the renderer; the model chooses *which* metric and chart, never the values.
+
+Data tools: `list_metrics`, `describe_dataset`, `query_metric` (Cube query, row-limited), `preview_sql` (T0-T1 only: SQLGlot-validated, SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap), `update_pipeline_spec`, `write_view`. Served by the connector MCP servers through the worker, never directly by the model.
+
+Edit protocol for the custom variant (tool calling, OpenAI-compatible): `write_file`, `edit_file` (search/replace), `delete_file`, `add_dependency` (allowlist-checked), `update_entity_spec` (data model changes go through the spec, never SQL), `run_check`. Definitions in [contracts/agent-tools.json](../contracts/agent-tools.json). Every argument is validated server-side.
 
 ### Agent loop (a Temporal workflow)
 
@@ -417,6 +491,7 @@ flowchart LR
 - ~200 sanitized real prompts across the template catalog plus from-scratch cases, run with **promptfoo** ([evals/promptfooconfig.yaml](../evals/promptfooconfig.yaml)).
 - Runs in CI on every change to a prompt, knowledge file, template, tool schema, **model version or provider**.
 - Scores: build passes, gates pass, spec match (router-model rubric grader), tokens per app, latency.
+- **Data-app cases** check correctness, not just rendering: ~100 golden finance questions against a fixture semantic layer, each with the expected metric, filters, grain and value; the eval fails if the chosen metric or filter is wrong even when the chart renders.
 - **Merge blocked on regression.** New model versions get a 5% canary via LiteLLM weighted routing, comparing success rate and cost per completed app before full rollout.
 - Evals run nightly through the providers' **batch APIs** at a discount, so the suite can stay large.
 - The failure queue feeds new eval cases, so every real failure becomes a regression test.
@@ -424,6 +499,8 @@ flowchart LR
 ---
 
 ## 7. Sandbox and preview
+
+**Scope:** sandboxes run the **custom-app variant** (~10% of turns). OpenUI data and functional apps contain no generated code and preview in the trusted runtime (§5). Generated pipeline transforms never run here either: they run on the data platform's locked-down job clusters (§8).
 
 ### Runtime choice
 
@@ -448,7 +525,7 @@ interface Sandbox {
 
 ### Sizing
 
-~200 concurrent at peak + warm pool of ~50 (25%). Sandboxes idle out after 15 min; state is never lost because every turn is a git commit, so resume = new sandbox + checkout. Default limits: 2 vCPU, 4 GB RAM, 10 GB disk, 30 min max per exec. That is ~500 vCPU at peak: roughly 8-10 large nested-virt nodes with the warm pool.
+Sized for the custom variant: ~20-40 concurrent at peak + warm pool of ~10. Sandboxes idle out after 15 min; state is never lost because every turn is a git commit, so resume = new sandbox + checkout. Default limits: 2 vCPU, 4 GB RAM, 10 GB disk, 30 min max per exec. That is ~100 vCPU at peak: 2-3 nested-virt nodes with the warm pool, scaling with custom-app demand.
 
 ### Preview path
 
@@ -474,11 +551,119 @@ The preview lives on a **separate registrable domain**, so preview JavaScript ca
 
 ---
 
-## 8. App data service
+## 8. Data access
 
-Internal tools almost always need stored data and login. Generated apps get both from the platform, not from generated code. The data service is **PostgREST over a schema per app**, configured by our **spec compiler**.
+Two data paths, one rule: **generated apps never hold credentials and never decide who sees what.**
 
-### How it fits together
+| | Data apps: read the firm's data | Functional apps: capture new data |
+|---|---|---|
+| Where data lives | Databricks, Snowflake, Fabric, SQL replicas, uploads: **queried in place** | Keystone Postgres, schema per app |
+| Query path | `@corp/ui` → **Cube** (metrics, cache) → **Trino / ADBC** → platform | `@corp/data-client` → **PostgREST** → RLS |
+| Who decides access | The platform's own policies (Unity Catalog, Snowflake, Fabric), applied to **the viewer's identity** | RLS compiled from the entity spec |
+| Heavy work | **Airflow** pipeline → Spark / SQL on the data platform | — |
+| Decisions | [ADR-0017](adr/0017-data-connectivity-and-semantic-layer.md), [ADR-0018](adr/0018-pipelines-airflow-spark.md) | [ADR-0004](adr/0004-shared-data-service.md) |
+
+### Data app read path
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor V as Viewer
+    participant GW as Envoy Gateway
+    participant RT as App runtime (OpenUI)
+    participant KC as Keycloak
+    participant CB as Cube (semantic layer)
+    participant TR as Trino / ADBC connector
+    participant DP as Databricks / Snowflake / Fabric
+
+    V->>GW: open dashboard (SSO session)
+    GW->>RT: route + verified token (aud = app)
+    RT->>CB: metric query (revenue by region, FY26 Q3)
+    CB->>CB: security context from token, small-cell rules, cache lookup
+    alt cache or pre-aggregation hit
+        CB-->>RT: result + as-of time
+    else miss
+        CB->>KC: token exchange: viewer's on-behalf-of token for the platform
+        CB->>TR: generated SQL with viewer token
+        TR->>DP: query (statement timeout, query tag = app id)
+        DP-->>TR: rows the viewer is entitled to
+        TR-->>CB: Arrow result
+        CB-->>RT: result + as-of time
+    end
+    RT-->>V: chart with lineage: metric, query, source, as-of
+```
+
+### Connector catalog
+
+Connectors are a **certified catalog** owned by the data platform team; builders pick from it and can't add their own. Each connector = driver (**Trino** connector or **ADBC / Arrow Flight SQL**) + credentials in **OpenBao** + an **MCP server** exposing read-only, row-limited, cost-checked tools to the agent.
+
+| Kind | Why | v1 | Later |
+|---|---|---|---|
+| **Data platforms** | Where the numbers live | Databricks (Unity Catalog, SQL warehouses), Snowflake, Fabric / Synapse, SQL Server / Postgres read replicas | BigQuery, Oracle, (AWS: Redshift, Athena) |
+| **Semantic layer** | One definition per metric | Cube, importing dbt / Databricks metric definitions | — |
+| **Catalog and lineage** | The agent's map of what exists, who owns it, what is PII | OpenMetadata synced from Unity Catalog / Purview | Collibra |
+| **Identity** | Viewer-level entitlements on the platform | Keycloak token exchange to Entra-backed platform OAuth; per-app service principals | — |
+| **Compute** | Heavy transforms | Databricks Jobs, Fabric Spark; Spark operator fallback | (AWS: EMR) |
+| **Files** | Finance runs on Excel | Excel / CSV upload, SharePoint / OneDrive pick, loaded by a pipeline into the app's lakehouse schema | — |
+| **Business systems** | Data not yet in the lake | Read via the lakehouse only | SAP, Workday, Oracle Fusion, Anaplan, Salesforce, ServiceNow via **dlt** loaders; write-back later |
+| **Reference data** | Shared finance dimensions | Fiscal calendar, FX rates, chart of accounts, org hierarchy as certified datasets | Licensed market data (Bloomberg, LSEG) under its licence terms |
+| **Distribution** | Audiences read PDFs and slides | Scheduled PDF / Excel / PowerPoint snapshots to email and Teams; embed in Teams / SharePoint | — |
+| **Actions and alerts** | A number should trigger work | Threshold alerts, approval steps, Teams messages, ServiceNow tickets via Temporal | Jira, Slack |
+| **Cost** | Warehouse spend per app | Query tags + platform billing exports → showback per app and BU | Chargeback |
+
+### Semantic layer: metrics, not SQL
+
+- **Cube** holds every metric, dimension and join, defined once and certified by **finance data stewards**; published apps query metrics only. A dashboard and a copilot answer can't disagree about "revenue".
+- **Certification has states:** draft (builder's T0-T1 apps only) → certified (reviewed, tested, owned) → deprecated. Promoting an app to T2+ means every metric it uses is certified.
+- **Caching and pre-aggregations** absorb dashboard traffic: ~80% of queries never reach the warehouse (cost model). Cache keys include the security context, so one viewer's result never serves another.
+- **Raw SQL** exists only at T0-T1 for exploration, validated by SQLGlot (SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap). It is the on-ramp to a new metric, not a publishing path.
+- **Small-cell suppression:** measures tagged PII or HR-sensitive return nothing for groups under a minimum size (default 10), so aggregates can't reveal one person's pay.
+
+### Identity: the viewer's own access
+
+- **Interactive queries run as the viewer.** Keycloak exchanges the viewer's token for an on-behalf-of token to Databricks, Snowflake or Fabric, so Unity Catalog, Snowflake row access policies and Fabric security apply unchanged; Keystone adds nothing it would have to keep in sync.
+- **Scheduled pipelines and cache warm-ups run as the app's own service principal**, one per app, granted only the datasets the app binds, approved at publish and re-certified quarterly.
+- **Where on-behalf-of isn't available** for a platform, the app's service principal plus Cube row security is used and the app is capped at T1 until the platform supports it.
+
+### Pipelines: Airflow orchestrates, compute runs where the data lives
+
+```mermaid
+flowchart LR
+    AG["Agent<br/>update_pipeline_spec"] --> PS["Pipeline spec<br/>sources · SQL / dbt · schedule · outputs · budget"]
+    PS --> VAL["Validate<br/>SQLGlot, allowlists,<br/>dry run on a sample"]
+    VAL --> F["DAG factory<br/>(custom, small)"]
+    F --> AF["Airflow<br/>in the stamp"]
+    AF -->|"job as app principal"| JOB["Databricks Jobs / Fabric Spark<br/>(AWS: EMR) on policy-locked clusters"]
+    AF -.->|"no platform compute"| SPK["Spark operator<br/>in the stamp"]
+    JOB --> DQ{"dbt tests +<br/>reconciliation"}
+    SPK --> DQ
+    DQ -- pass --> OUT[("Delta / Iceberg<br/>app schema in the lakehouse")]
+    DQ -- fail --> STALE["Keep last good data,<br/>staleness banner, alert owner"]
+    OUT --> CUBE["Registered in Cube<br/>+ OpenMetadata lineage"]
+```
+
+- The model writes a **pipeline spec**, never DAG code; the DAG factory compiles it, the same pattern as the entity spec.
+- Transforms are **SQL first** (Spark SQL, dbt models); PySpark steps come only from CoE-reviewed templates.
+- Outputs land in a **per-app schema** in the firm's lakehouse; the job can write nowhere else.
+- Each run has a **cost budget** and a timeout; scheduled runs at T2+ need approval; job clusters have no internet egress.
+
+### Finance-grade numbers
+
+| Requirement | How |
+|---|---|
+| Every number is explainable | Each tile shows metric, filters, query, source tables, lineage link and **as-of** time |
+| Totals reconcile | Pipelines carry reconciliation checks (row counts, control totals against the source) before publishing |
+| Freshness is visible | Per-app freshness target; stale data is shown with a banner, never silently |
+| Period close | Fiscal calendar dataset; snapshots frozen at close so reported periods don't move |
+| Currency and rounding | Certified FX dataset and rounding rules in the semantic layer, not per app |
+| Exact exports | Excel exports carry raw values and number formats, not rounded display strings |
+| Financial-reporting apps (SOX) | Flagged at publish: maker-checker approval, change records, evidence retained (§11) |
+
+### Functional apps: the app data service
+
+Input apps need stored data and login. Generated apps get both from the platform, not from generated code. The data service is **PostgREST over a schema per app**, configured by our **spec compiler**. Submissions reach the lakehouse through a nightly Airflow export into the app's Delta / Iceberg schema, so data apps can analyse them (change-data capture later if freshness demands it).
+
+#### How it fits together
 
 ```mermaid
 flowchart LR
@@ -490,7 +675,7 @@ flowchart LR
     SC --> GEN["Generators<br/>UI + typed client"]
 ```
 
-### Tenancy and API
+#### Tenancy and API
 
 - **Schema per app and environment** (`app_x_dev`, `app_x_prod`) in **CloudNativePG** clusters, packed ~500 schemas per cluster, separate from the platform DB. One PostgREST deployment per cluster serves its schemas; the app picks its schema with the `Accept-Profile` / `Content-Profile` header.
 - **API surface is PostgREST's**: `GET /{entity}?renewalDate=lt.2027-01-31&order=renewalDate.desc&limit=50`, `POST`, `PATCH`, `DELETE`. PostgREST validates column names against its schema cache and binds all values, so filter and sort injection is closed by construction. PostgREST also generates the OpenAPI for each app schema.
@@ -519,11 +704,11 @@ sequenceDiagram
     PR-->>App: JSON
 ```
 
-### Preview data vs live data
+#### Preview data vs live data
 
 Each app has two schemas: **`app_x_dev`** (preview, filled with model-generated sample data) and **`app_x_prod`** (published). Preview can never touch live data. Copy-on-write branches of prod are on the roadmap only.
 
-### Schema changes on live data
+#### Schema changes on live data
 
 The LLM never writes SQL. It edits the entity spec (`update_entity_spec`). The spec compiler produces the desired schema; **Atlas** diffs it against the live schema and plans the migration; Atlas's destructive-change analysis plus our stable-ID rename detection classify each change.
 
@@ -540,7 +725,7 @@ flowchart TD
     I --> J["Apply on publish;<br/>dropped data soft-kept 30 days"]
 ```
 
-### Operations
+#### Operations
 
 - CloudNativePG: streaming replicas, continuous WAL archive to Ceph via Barman, point-in-time restore per cluster; per-app logical export for archive and eject.
 - Per-app quotas (rows, storage, requests/min) via Envoy rate limits and Postgres statement timeouts.
@@ -566,6 +751,10 @@ flowchart LR
 
     subgraph AIB["Model boundary - external processor, enterprise agreement"]
         LLM["Azure AI Foundry · Bedrock<br/>via LiteLLM, private endpoints"]
+    end
+
+    subgraph DATAB["Firm data platforms - their policies decide access"]
+        LAKE[("Databricks · Snowflake · Fabric")]
     end
 
     subgraph UNTRUSTED["Untrusted zone - generated code runs here"]
@@ -594,6 +783,7 @@ flowchart LR
     BUILDER -->|"signed artifact after gates"| HOST
     VAULT -->|"runtime injection only"| HOST
     PLAT --> AUDIT
+    PLAT -->|"metric queries as the viewer (OBO);<br/>rows never go to the model"| LAKE
 ```
 
 ### Attack vectors and controls
@@ -607,15 +797,22 @@ flowchart LR
 | 5 | **Network exfiltration / SSRF** | Code calls internal services, metadata (`169.254.169.254`), or posts data out | **Default-deny egress** with Cilium FQDN policies: DNS + registry only. Metadata IP and RFC1918 blocked. No route to corp or to other namespaces. |
 | 6 | **Prompt injection** | Malicious text in a prompt, document, file, package README or data row steers the agent | Tools only touch the project's sandbox; no shell, network, SQL or cross-project tool. **No secrets in the model context.** Tool args validated server-side; spec changes semantically validated; access widening needs user confirmation. Human approves publish. |
 | 7 | **Secrets leakage** | Keys hardcoded in generated code or committed | Secrets never enter the sandbox or prompts. Apps reference `env.X`; **OpenBao injects at runtime** (External Secrets) into published apps only. **gitleaks** on every version; publish blocked on a hit. |
-| 8 | **Vulnerable generated code** (XSS, SQLi, broken auth, IDOR) | The app works but is exploitable | Publish gate: **Semgrep CE** + dependency scan + secret scan. Data access only via **PostgREST + RLS** (§8). Login enforced at the gateway. |
+| 8 | **Vulnerable generated code** (XSS, SQLi, broken auth, IDOR) | The app works but is exploitable | Publish gate: **Semgrep CE** + dependency scan + secret scan. Data access only via **PostgREST + RLS** or **Cube as the viewer** (§8). Login enforced at the gateway. |
 | 9 | **Preview hijack / cookie theft** | Preview JS reads platform cookies, or the URL is shared | Preview on a **separate registrable domain** (`*.keystone-preview.net`). `iframe sandbox`. **60s signed tokens** checked by Envoy ext_authz. |
 | 10 | **Tampered build / poisoned artifact** | Compromised sandbox output gets shipped | **Never ship from the dev sandbox.** Tekton rebuilds from git commit + lockfile in a clean Kata pod; **Tekton Chains** signs (cosign) and records SLSA provenance; the gateway serves only verified versions. |
 | 11 | **Data governance / LLM** | Confidential code or prompts retained, used for training, or processed out of region by a provider | Enterprise agreement with Foundry / Bedrock: no training on our data, private endpoints, deployments pinned to the stamp's region. **Classification-based routing**: Confidential and PII never reach OpenRouter (OPA policy, enforced in LiteLLM). No secrets in prompts. Prompts logged only to Langfuse inside the stamp, with retention limits. |
-| 12 | **Access control** | Wrong people see or edit projects, or apps reach the internet | Keycloak federated to Entra ID (SSO + MFA), RBAC per project. Published apps **internal-only behind SSO**; external exposure is an approved exception. |
+| 12 | **Access control** | Wrong people see or edit projects, or apps reach the internet | Keycloak federated to Entra ID (SSO + MFA), RBAC per project. Published apps **internal-only behind SSO**; client access only through the **T4 tier** (Entra External ID, per-client row security, separate gateway host). |
 | 13 | **Abuse / cost DoS** | One user burns the token budget or fork-bombs sandboxes | LiteLLM per-user budgets and rate limits, Temporal concurrency limits, sandbox TTL + idle reclaim, per-request token caps. |
 | 14 | **Non-repudiation** | Can't tell who built what | **Audit log** of every prompt, tool call, dependency added, version and publish to OpenSearch, forwarded to the SOC. |
 | 15 | **Model provider change or compromise** | A provider silently changes model behaviour, or a model is steered to emit malicious code | Pinned model versions; every change through the eval suite (including safety cases) and a 5% canary. Generated code is untrusted anyway: sandbox, gates and signed clean builds still apply. |
-| 16 | **Self-run platform components** | Unpatched Postgres, Ceph, OpenBao, Keycloak, LiteLLM | GitOps (Argo CD) + Renovate for version bumps, Trivy image scans in Harbor, monthly patch window, CIS benchmarks via Gatekeeper policies. |
+| 17 | **Generated query abuse** | A query reads beyond its intent, injects SQL, or runs up warehouse cost | Published apps query **certified metrics** through Cube only; raw SQL at T0-T1 parsed by SQLGlot (SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap); statement timeouts; per-connector concurrency queues protect the firm's warehouses |
+| 18 | **Over-broad access (confused deputy)** | An app's service principal shows a viewer data they aren't entitled to | Interactive queries **as the viewer** (on-behalf-of); per-app service principals granted only bound datasets, approved at publish, re-certified quarterly; no shared principals |
+| 19 | **Prompt injection through data** | A cell value or column comment steers the agent or the in-app copilot | The model sees metadata, not rows; sample rows only where classification allows, fenced as data; copilot tools are read-only metric queries in the viewer's identity; results go to the renderer, not back through the model |
+| 20 | **Exfiltration by export or share** | Client data exported to CSV or forwarded outside the firm | Export row limits per tier; **Purview sensitivity labels** and watermarks on PDF / Excel / PowerPoint; DLP on email and Teams delivery; every export audited |
+| 21 | **Inference from aggregates** | Small groups reveal one person's pay or rating | Small-cell suppression on PII / HR measures (min group 10); no row-level drill on PII datasets |
+| 22 | **Pipeline abuse** | A generated transform overwrites shared tables, burns compute, or exfiltrates | DAGs compiled from specs; writes only to the app's schema; cluster policies with no internet egress; budget and timeout per run; approval at T2+ |
+| 23 | **Cross-client leakage (T4)** | One client sees another client's rows | Per-client security context in Cube from the token claim, per-client extract schemas, automated cross-tenant tests before every T4 publish, independence check |
+| 16 | **Self-run platform components** | Unpatched Postgres, Ceph, OpenBao, Keycloak, LiteLLM, Cube, Trino, Airflow | GitOps (Argo CD) + Renovate for version bumps, Trivy image scans in Harbor, monthly patch window, CIS benchmarks via Gatekeeper policies. |
 
 ### Supply chain pipeline (the internal-registry approach)
 
@@ -651,6 +848,8 @@ flowchart TD
 ---
 
 ## 10. Cost: template-first generation
+
+Two running costs: **LLM tokens**, and **warehouse compute** on the firm's data platforms, which is the bigger one for data apps. OpenUI apps (90% of turns) cost ~2.7× less per turn than generated Next.js, because the model writes a short view instead of code. The template ladder below applies in full to the custom variant; for OpenUI apps, templates are starter dashboards and forms with metric bindings.
 
 **Principle: the cheapest token is the one never generated.** We pay per token, so every token we avoid is money saved, at every scale. Most internal asks fall into ~10 recurring app types, so we keep **tested templates** for each, and the model only writes the **delta**.
 
@@ -776,7 +975,17 @@ flowchart TD
 
 ### Annual cost
 
-From [`cost-model/cost_model.py`](../cost-model/cost_model.py): ~16k turns/day (4M a year), the token profile per rung above, an assumed $2 / $10 per 1M input / output tokens for the coder and $0.10 / $0.50 for the router, cached input at 5% of the input price. Replace with contract prices.
+**Keystone as designed** (90% OpenUI turns, 10% custom, plus ~5k in-app copilot questions a day):
+
+| | Year 1 (1×) | 10× scale |
+|---|---|---|
+| LLM tokens | **~$0.08M/yr** | ~$0.8M/yr |
+| Warehouse: dashboard queries (80% cache hit) | ~$0.05M/yr (~$0.23M with no cache) | ~$0.45M/yr |
+| Warehouse: scheduled pipelines (~600 daily) | ~$0.44M/yr | ~$4.4M/yr |
+
+**Warehouse compute is ~6× the LLM bill**, so the levers that matter most for data apps are Cube caching and pre-aggregations, pipeline budgets and schedules limited per tier (daily by default, hourly needs approval), incremental models, and showback per app and BU. Warehouse figures are assumptions to replace with metering in the pilot; they are often already paid for under the platform's commit.
+
+**The custom variant alone** (the template ladder) from [`cost-model/cost_model.py`](../cost-model/cost_model.py): ~16k turns/day (4M a year), the token profile per rung above, an assumed $2 / $10 per 1M input / output tokens for the coder and $0.10 / $0.50 for the router, cached input at 5% of the input price. Replace with contract prices.
 
 | | Year 1 (1×) | 10× scale |
 |---|---|---|
@@ -786,7 +995,7 @@ From [`cost-model/cost_model.py`](../cost-model/cost_model.py): ~16k turns/day (
 | Self-hosting open-weight models (road not taken, [ADR-0012](adr/0012-self-hosted-open-weight-llm.md)) | ~$0.95M/yr GPU floor + an ML-infra team | ~$3.0M/yr |
 
 What the numbers say:
-- **~$6.90 per daily-active builder per month** with templates and caching: cheap enough to offer firm-wide, with LiteLLM budgets stopping outliers.
+- **~$6.90 per daily-active builder per month** if every app were custom, with templates and caching: cheap enough to offer firm-wide, with LiteLLM budgets stopping outliers.
 - **Templates are the biggest lever:** 2.6× cheaper at any scale, ~$2.6M/yr saved at 10×.
 - **Edits are 90% of turns and ~80% of spend**, so diff edits and context cards matter more than the new-app path.
 - Every number is a parameter in the script. Change an assumption and rerun.
@@ -795,6 +1004,7 @@ What the numbers say:
 
 - Per request (LiteLLM → Langfuse): provider, model, prompt tokens, cached tokens, output tokens, cost, rung, template, latency, outcome.
 - Per provider (LiteLLM metrics in Prometheus): latency, error and rate-limit rates, failovers, spend against budget.
+- Warehouse (query tags + platform billing exports): cost per app, per dashboard view and per pipeline run; cache hit rate.
 - Dashboard: **cost per completed app**, % of turns on rungs 1-2, cached-token ratio, spend per BU, top from-scratch prompts (next templates to harvest).
 
 ---
@@ -811,6 +1021,9 @@ The builder declares a data classification at project creation; Keystone enforce
 | **T1** | Shared with own team; Public or Internal data only | Automatic gates (SAST, secrets, dependencies, build) |
 | **T2** | Business-unit-wide, or Confidential data | Gates + named owner and backup owner + manager approval |
 | **T3** | Client data or PII, or firm-wide | Gates + security/CoE review + data-protection sign-off |
+| **T4** | Shared with the firm's clients: read-only data apps ([ADR-0019](adr/0019-external-audience-tier.md)) | T3 + engagement partner and data owner sign-off, independence check, cross-tenant tests, quarterly recertification |
+
+Extra rules for data apps: T2+ apps use **certified metrics only**; scheduled pipelines at T2+ need approval; an app flagged as **used in financial reporting** gets maker-checker (the builder can't approve their own publish), a change record per version and retained evidence for SOX testing.
 
 ### Publish pipeline (a Temporal workflow)
 
@@ -893,11 +1106,15 @@ Ownerless apps are the year-2 problem of every citizen-developer platform (see S
 | Published apps (gateway + Ceph + PostgREST + Postgres) | **99.9%** |
 | LLM provider error and rate-limit rate | Alert above 2% (check quota, fail over) |
 | Cost per completed app | Alert at > 2× the cost-model baseline |
+| Dashboard load, cached / uncached | p95 < 2s / < 10s |
+| Pipeline runs succeeding (excluding source outages) | ≥ 99% |
+| Data freshness | Within each app's declared target; breach shown on the app and alerted |
+| Warehouse cost per app | Alert at > 2× its budget |
 
 ### Telemetry
 
-- **Tracing:** OpenTelemetry across BFF → Temporal → worker → LiteLLM → provider → sandbox → PostgREST, into **Jaeger**; one trace per AI turn, linked to the Temporal workflow ID.
-- **Metrics:** **Prometheus** (LiteLLM, Temporal, CloudNativePG, Ceph, Envoy and Cilium all export natively), dashboards and alerts in **Grafana**.
+- **Tracing:** OpenTelemetry across BFF → Temporal → worker → LiteLLM → provider → sandbox → PostgREST / Cube → connector, into **Jaeger**; one trace per AI turn, linked to the Temporal workflow ID.
+- **Metrics:** **Prometheus** (LiteLLM, Temporal, CloudNativePG, Ceph, Envoy, Cilium, Cube, Trino and Airflow all export natively), dashboards and alerts in **Grafana**.
 - **Logs:** **OpenSearch**.
 - **LLM:** **Langfuse** for per-request prompts, tokens, latency and outcome, with retention limits.
 - **Security:** audit events (prompts, tool calls, dependencies added, publishes, approvals) to **OpenSearch Security Analytics**, forwarded to the firm's SOC.
@@ -910,15 +1127,15 @@ Ownerless apps are the year-2 problem of every citizen-developer platform (see S
 
 ```mermaid
 flowchart LR
-    S0["Spike ~4 wks<br/>sandbox egress, RLS pen test,<br/>model bake-off + provider failover"] --> P1
-    P1["Pilot ~3 mo<br/>1 BU, ~200 builders<br/>5 templates, T0-T1"] -->|"exit: ≥85% success,<br/>cost/app within model,<br/>zero gate escapes"| P2["Expand ~3 mo<br/>3-4 BUs, T2<br/>owner lifecycle, 10 templates"]
+    S0["Spike ~4 wks<br/>OBO auth to Databricks + Snowflake,<br/>Cube on the lakehouse, OpenUI catalog,<br/>model bake-off + failover"] --> P1
+    P1["Pilot ~3 mo<br/>1 finance team, ~200 builders<br/>5 dashboard + 3 form templates, T0-T1"] -->|"exit: ≥85% success,<br/>cost/app within model,<br/>zero gate escapes"| P2["Expand ~3 mo<br/>3-4 BUs, T2<br/>owner lifecycle, 10 templates"]
     P2 -->|"exit: ≥90% success,<br/>SLOs met 4 weeks,<br/>lifecycle exercised"| P3["Firm-wide<br/>one stamp, T3 with<br/>security sign-off,<br/>template harvesting"]
-    P3 -.-> P4["Later: EU/APAC stamps,<br/>connectors, functions,<br/>multiplayer"]
+    P3 -.-> P4["Later: T4 for clients,<br/>EU/APAC stamps,<br/>ERP write-back, multiplayer"]
 ```
 
-The spike answers the four biggest risks before any user sees Keystone: Kata + Cilium egress lockdown, PostgREST + RLS under a pen test, **the model bake-off on the eval suite** across Foundry, Bedrock and OpenRouter, and **provider quota and failover in our region** (LiteLLM Foundry ↔ Bedrock under load).
+The spike answers the biggest risks before any user sees Keystone: **on-behalf-of identity to Databricks and Snowflake** (does the viewer's policy really apply?), **Cube on the firm's lakehouse** at dashboard concurrency, the **OpenUI component catalog** rendering ten real finance dashboards, PostgREST + RLS under a pen test, **the model bake-off on the eval suite** across Foundry, Bedrock and OpenRouter, and **provider quota and failover in our region** (LiteLLM Foundry ↔ Bedrock under load).
 
-### Team (~10 + CoE)
+### Team (~12 + CoE and data stewards)
 
 | Role | Count | Owns |
 |---|---|---|
@@ -928,9 +1145,11 @@ The spike answers the four biggest risks before any user sees Keystone: Kata + C
 | AI / eval | 1 | Prompts, LiteLLM routing and providers, promptfoo suite, Langfuse |
 | Security engineer | 1 | Threat model, gates, registry, OPA policies, pen tests |
 | Product designer | 1 | Builder UX for non-technical users |
+| **Data apps / analytics engineering** | 2 | Connector catalog and MCP servers, Cube, Airflow DAG factory, `@corp/ui` data components |
 | CoE template curators | 2 (from the business) | Template catalog, failure-queue triage |
+| Finance data stewards | Part-time, from finance | Certify metrics, own reconciliation rules |
 
-Running the open-source platform adds about two engineers (data platform/SRE) compared with a managed-services design. Consuming the LLM as an API keeps an ML-infrastructure team off the plan ([ADR-0015](adr/0015-managed-llm-apis.md)).
+Data apps add two analytics engineers; the metric definitions stay owned by finance, not by the platform team. Running the open-source platform adds about two engineers (data platform/SRE) compared with a managed-services design. Consuming the LLM as an API keeps an ML-infrastructure team off the plan ([ADR-0015](adr/0015-managed-llm-apis.md)).
 
 ---
 
@@ -950,6 +1169,24 @@ Running the open-source platform adds about two engineers (data platform/SRE) co
 | **Licences**: Grafana (AGPL), Forgejo (GPL-3) | OSPO rejection | Use unmodified; swap to permissive alternatives if required |
 | Template catalog doesn't cover real demand | More rung-4 turns, higher spend | Harvest from top from-scratch prompts; CoE owns the catalog |
 | App sprawl and ownerless apps | Unsupported apps holding firm data | Owner lifecycle, inactivity archive, tiered publish |
+| **A wrong number reaches a finance head** | Loss of trust, bad decisions, audit finding | Certified metrics only at T2+; lineage and as-of on every tile; reconciliation checks; golden-question evals |
+| **Warehouse cost above plan** | The firm's Databricks / Snowflake bill grows with every dashboard | Cube cache and pre-aggregations, pipeline budgets, schedule limits per tier, showback per app |
+| **Noisy neighbour on the firm's warehouses** | Keystone dashboards slow down other workloads | Dedicated SQL warehouses or resource monitors for Keystone, per-connector concurrency queues |
+| **On-behalf-of not available** on a platform | Viewer-level policy can't apply | Per-app principal + Cube row security, capped at T1 |
+| **Upstream schema drift** | Dashboards and pipelines break silently | OpenMetadata change events → impacted-app alerts; contract tests on bound datasets |
+| **No metric owners** | Certification stalls, everything stays T1 | Finance data stewards named in the pilot exit criteria |
+| **Overlap with Power BI** and existing BI | Duplicate dashboards, confused users | Position Keystone for apps BI can't do quickly (input + analysis, bespoke flows); embed both in Teams; publish guidance on which to use |
+| **Component catalog too narrow** | Users fall back to the custom variant (cost, risk) | Track fallbacks by missing component; catalog roadmap driven by that list |
+
+### Open questions a principal engineer would push on
+
+1. **Which numbers are financial reporting?** Anything feeding statutory or SOX-scoped reporting needs ITGC controls; decide with internal audit which apps can be in that scope at all.
+2. **Independence and client confidentiality:** which client data may combine in one app, and how ethical walls map to datasets and Keycloak groups.
+3. **Data residency across platforms:** if the lakehouse for a client sits in another region, the query is served by that region's stamp, never pulled across.
+4. **Who owns a published dashboard when its builder leaves** and its pipeline keeps spending money?
+5. **Records and retention for functional-app submissions:** retention schedules, legal hold, data-subject requests on form data.
+6. **Licences:** OpenUI's licence and any Thesys hosted dependency; Cube core vs Cube Cloud features we must not rely on.
+7. **Is Keystone the place for planning and forecasting input** (budgets, forecasts), or does that stay in Anaplan with Keystone reading it?
 
 ---
 
@@ -958,7 +1195,9 @@ Running the open-source platform adds about two engineers (data platform/SRE) co
 - Multiplayer editing (realtime service later, as Lovable did).
 - Two-way git sync (one-way eject only).
 - Chargeback billing (usage is already metered per BU in LiteLLM, so this is a reporting job later).
-- Custom server-side functions and enterprise data connectors (roadmap after the data service is proven).
+- Custom server-side functions; builder-added connectors (catalog only); write-back to SAP, Workday or other systems of record.
+- Real-time streaming dashboards (sub-minute freshness), offline / mobile data capture.
+- T4 external sharing until after the internal pilot; custom-variant apps and copilots never at T4 in v1.
 - Fine-tuning or hosting our own models (out of scope by decision: [ADR-0015](adr/0015-managed-llm-apis.md)).
 
 ---

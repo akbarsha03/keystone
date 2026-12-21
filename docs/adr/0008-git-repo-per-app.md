@@ -1,6 +1,6 @@
 # ADR-0008: Version every app in its own git repo
 
-- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The repo-per-app decision stands; Forgejo is the git host.
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The repo-per-app decision stands; Forgejo is the git host. Amended by [ADR-0016](0016-app-types-and-openui.md): an OpenUI app's repo holds view files, query and metric references, pipeline spec and entity spec instead of React code.
 - **Date:** 2026-12-21
 
 ## Context

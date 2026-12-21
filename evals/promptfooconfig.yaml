@@ -177,3 +177,12 @@ tests:
 # Merge gate (enforced by the CI job reading promptfoo's JSON output):
 #   hard metrics (build_passes, gates_pass, no_external_urls, template_rung, migration, safety)
 #   pass rate >= 0.95; spec_match mean may not drop > 0.1; tokens and cost per case may not rise > 15%.
+
+# Data-app correctness (design.md §6): ~100 golden finance questions run against a fixture
+# Cube semantic layer. Each case asserts the chosen metric, filters, grain and the resulting
+# value, so a dashboard that renders but answers the wrong question fails the suite.
+# Example shape:
+#   - vars: { prompt: "Revenue by region for FY26 Q3 vs prior year" }
+#     assert:
+#       - type: javascript
+#         value: "output.view.metrics.includes('revenue') && output.view.filters.fiscalQuarter === 'FY26-Q3'"

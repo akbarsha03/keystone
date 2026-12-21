@@ -22,6 +22,8 @@ flowchart LR
         WRK[Workers]
         PUB[Publish service]
         DS[PostgREST]
+        CB["Cube + connectors"]
+        AF[Airflow]
     end
     subgraph B3["TB3: Model providers (external, enterprise agreement)"]
         LLM["LiteLLM → Azure AI Foundry · Bedrock<br/>(OpenRouter: non-confidential only)"]
@@ -35,6 +37,12 @@ flowchart LR
     subgraph B6["TB6: App data"]
         PG[(App Postgres)]
     end
+    subgraph B7["TB7: Firm data platforms (their policies)"]
+        LAKE[("Databricks · Snowflake · Fabric")]
+    end
+    subgraph B8["TB8: External clients (T4)"]
+        EXT["Client viewer<br/>Entra External ID"]
+    end
 
     UI -- "1" --> BFF
     WRK -- "2" --> LLM
@@ -43,6 +51,9 @@ flowchart LR
     PV -- "5" --> SBX
     APP -- "6" --> DS --> PG
     PUB -- "7" --> APP
+    APP -- "8" --> CB -- "8" --> LAKE
+    WRK -- "9" --> AF -- "9" --> LAKE
+    EXT -- "10" --> APP
 ```
 
 ## Threats by boundary
@@ -122,6 +133,38 @@ flowchart LR
 | I | Secrets hardcoded in code | gitleaks on every version; publish blocked on a hit; runtime values come from OpenBao via External Secrets (V7) |
 | E | Vulnerable code (XSS, broken auth) reaches users | SAST (Semgrep) + dependency scan gates; login and data access are platform-owned, so the highest-impact bugs can't be generated (V8) |
 
+### 8. Data app → Cube → connectors → firm data platforms
+
+| STRIDE | Threat | Control |
+|---|---|---|
+| E | **Confused deputy**: the app's service principal shows a viewer rows they aren't entitled to | Interactive queries use the viewer's on-behalf-of token, so platform policies apply; per-app principals only for jobs, bound datasets only (ADR-0017, V18) |
+| I | Cached result served to a different viewer | Cube cache keys include the security context |
+| T | Generated SQL reads beyond intent or injects | Published apps query certified metrics only; T0-T1 raw SQL parsed by SQLGlot: SELECT, allowlisted tables, LIMIT (V17) |
+| D | Dashboards overload the firm's warehouse or its budget | EXPLAIN cost cap, statement timeouts, per-connector concurrency queues, dedicated warehouse / resource monitor, cache + pre-aggregations |
+| I | Aggregates reveal individuals (pay, ratings) | Small-cell suppression on PII / HR measures (V21) |
+| T | **Injection through data**: a cell value steers the copilot or agent | Model sees metadata, not rows; copilot tools are read-only metric queries in the viewer's identity (V19) |
+| I | Exfiltration by export | Export row limits per tier, Purview labels and watermarks, DLP, export audit (V20) |
+| R | Can't prove where a number came from | Lineage + as-of per tile; query tags with app id; query history on the platform |
+
+### 9. Pipelines (Airflow → Databricks Jobs / Spark)
+
+| STRIDE | Threat | Control |
+|---|---|---|
+| T | Generated transform overwrites shared tables | DAGs compiled from pipeline specs; writes only to the app's lakehouse schema; principal has no other write grants (ADR-0018, V22) |
+| I | Job exfiltrates data to the internet | Cluster policies: no internet egress, approved libraries only |
+| D | Runaway job cost | Budget and timeout per run; schedule limits per tier |
+| T | Bad data published as fact | dbt tests + reconciliation gate; failed run keeps last good data with a staleness banner |
+| E | Scheduled job runs with a departed owner's rights | Jobs run as the app principal, never a person; owner lifecycle pauses ownerless pipelines |
+
+### 10. External clients → T4 apps
+
+| STRIDE | Threat | Control |
+|---|---|---|
+| I | **Cross-client leakage** | Per-client Cube security context from the token claim; per-client extract schemas; automated cross-tenant tests before every T4 publish (ADR-0019, V23) |
+| S | Guest account takeover or stale access | Entra External ID with MFA; expiring access; quarterly recertification |
+| I | Independence or ethical-wall breach | Independence check and engagement partner sign-off before publish |
+| D / T | Internet-facing attack surface | Separate external host with WAF and rate limits; read-only data apps only; pen test before launch |
+
 ## Residual risks (accepted, monitored)
 
 | Risk | Why accepted | Monitoring |
@@ -129,4 +172,5 @@ flowchart LR
 | Logic bugs in generated apps (wrong calculation, wrong workflow) | Can't be caught by gates; owner accountability via tiers | Owner, failure queue, user feedback |
 | Allowlisted package turns malicious between scans | Window limited by quarantine + continuous re-scan | Registry alerts, SBOM lookup of affected apps |
 | Insider with legitimate T3 access exports data via a built app | Same risk as any internal tool with that access | DLP, audit to SIEM, data API rate anomalies |
-| Unpatched self-run component (Postgres, Ceph, OpenBao, Keycloak, LiteLLM) | We chose to run them (ADR-0011) | Renovate + Argo CD, Trivy in Harbor, monthly patch window (V16) |
+| A certified metric is defined wrongly | Stewards review; no automated gate proves business meaning | Reconciliation checks, golden-question evals, user feedback on tiles |
+| Unpatched self-run component (Postgres, Ceph, OpenBao, Keycloak, LiteLLM, Cube, Trino, Airflow) | We chose to run them (ADR-0011) | Renovate + Argo CD, Trivy in Harbor, monthly patch window (V16) |

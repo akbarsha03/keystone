@@ -1,6 +1,6 @@
 # Keystone
 
-**An internal-only, enterprise AI app builder.** Employees describe an internal tool in chat and get a working, governed, hosted app, inside the firm's own tenant, on an **open-source stack**, with LLMs consumed as **managed APIs** (Azure AI Foundry, AWS Bedrock, OpenRouter for non-confidential work) behind a self-run LiteLLM gateway.
+**An internal-only, enterprise AI app builder.** Employees describe what they need in chat and get a working, governed, hosted app: mostly **data apps** (dashboards and trend analysis over the firm's lakehouse and warehouses, with Airflow + Spark pipelines for heavy lifting) and **functional apps** (forms and input systems), rendered with **OpenUI** on a component catalog we own. All of it runs inside the firm's own tenant, on an **open-source stack**, with LLMs consumed as **managed APIs** (Azure AI Foundry, AWS Bedrock, OpenRouter for non-confidential work) behind a self-run LiteLLM gateway.
 
 This repo is a **system design**, not an implementation: a take-home for a principal engineer role. It contains the design, the decisions behind it, the contracts a team would build against, a threat model, a runnable cost model and an eval suite.
 
@@ -15,14 +15,16 @@ This repo is a **system design**, not an implementation: a take-home for a princ
 | Concern | Guaranteed by the platform, not by generated code |
 |---|---|
 | Login | Envoy Gateway enforces OIDC (Keycloak, federated to Entra ID) before any request reaches an app |
-| Data access | PostgREST + Postgres row-level security and column grants compiled from the app's entity spec |
-| Schema changes | Spec compiler + Atlas plan migrations; the LLM never writes SQL |
+| Warehouse data | Certified connectors + Cube semantic layer, queried **as the viewer** so the platform's own row and column policies apply; the model never sees the rows |
+| App data (forms) | PostgREST + Postgres row-level security and column grants compiled from the app's entity spec |
+| What the model writes | Views in OpenUI Lang, entity specs, pipeline specs and metric queries; trusted renderers and compilers turn them into what runs |
+| Schema changes | Spec compiler + Atlas plan migrations; the LLM never writes DDL |
 | Secrets | OpenBao injects at runtime; none in code, sandbox or prompts |
 | Dependencies | Allowlisted Verdaccio registry only; no public npm, no CDN scripts |
-| Running untrusted code | Kata microVM per sandbox, Cilium egress to the registry only |
+| Running untrusted code | Custom-variant apps: Kata microVM per sandbox, Cilium egress to the registry only; pipelines: compiled DAGs on locked-down job clusters |
 | Model data handling | Managed LLM APIs under the enterprise agreement, routed by data classification in LiteLLM; Confidential and PII never reach OpenRouter |
 
-So a wrong LLM output stays a quality problem and never becomes a security incident.
+So a wrong LLM output stays a quality problem and never becomes a security incident, or a wrong number on a CFO's desk.
 
 ## System overview
 
@@ -39,6 +41,7 @@ flowchart TB
     subgraph PL["Platform layer"]
         direction LR
         BFF["Next.js BFF<br/>builder UI · SSE"]
+        RT["App runtime<br/>OpenUI renderer · copilot"]
         TMP["Temporal workflows<br/>agent turn · publish · lifecycle"]
         SC["Spec compiler<br/>schema · RLS · grants"]
         OPA["OPA<br/>publish tiers"]
@@ -50,7 +53,19 @@ flowchart TB
         PROV["Azure AI Foundry (AWS: Bedrock)<br/>OpenRouter: non-confidential only"]
     end
 
-    subgraph SBL["Untrusted layer"]
+    subgraph DAL["Data access layer"]
+        direction LR
+        CUBE["Cube<br/>metrics · cache · row security"]
+        CONN["Connectors<br/>Trino · ADBC · MCP tools"]
+        AF["Airflow<br/>pipeline spec → DAG"]
+    end
+
+    subgraph FDP["Firm data platforms - queried in place"]
+        direction LR
+        LAKE[("Databricks · Snowflake · Fabric<br/>(AWS: Redshift, EMR)")]
+    end
+
+    subgraph SBL["Untrusted layer - custom-app variant"]
         direction LR
         SBX["agent-sandbox + Kata<br/>microVM per project"]
     end
@@ -74,6 +89,8 @@ flowchart TB
     GWL -->|"published apps · data API"| DL
     PL -->|"prompts, no secrets"| AIL
     PL -->|"files only"| SBL
+    PL -->|"views · metric queries"| DAL
+    DAL -->|"as the viewer · jobs as the app"| FDP
     PL -->|"versions · state"| DL
     SBL -->|"egress: registry only"| SHL
     SHL -->|"signed artifacts"| DL
@@ -82,9 +99,11 @@ flowchart TB
 | Layer | What it does |
 |---|---|
 | **Gateway** | Every request is authenticated (OIDC via Keycloak, federated to Entra ID) before it reaches the builder, a preview or a published app. CSP is set here. |
-| **Platform** | The builder UI (Next.js), Temporal workflows for agent turns, publish and app lifecycle, the spec compiler, and OPA tier policies. |
+| **Platform** | The builder UI (Next.js), the app runtime that renders OpenUI views on `@corp/ui` (plus a CopilotKit copilot), Temporal workflows for agent turns, publish and app lifecycle, the spec compiler, and OPA tier policies. |
 | **AI** | Router and coder models consumed as managed APIs (Azure AI Foundry; AWS: Bedrock; OpenRouter for non-confidential work), all through a self-run LiteLLM gateway that enforces budgets, failover and classification-based routing. |
-| **Untrusted** | Generated code runs in a Kata microVM per project (agent-sandbox), with network egress to the internal registry only. |
+| **Data access** | Cube semantic layer (certified metrics, cache, row security), certified connectors (Trino, ADBC, MCP tools), Airflow compiling pipeline specs to DAGs. |
+| **Firm data platforms** | Databricks, Snowflake, Fabric (AWS: Redshift, EMR): queried in place as the viewer; heavy jobs run there as the app's service principal. |
+| **Untrusted** | Only for the custom (Next.js) variant: generated code runs in a Kata microVM per project (agent-sandbox), with network egress to the internal registry only. |
 | **Data** | CloudNativePG (platform DB and a schema per app), PostgREST data API with RLS, Ceph object storage, Forgejo repo per app, OpenBao secrets, Valkey streams. |
 | **Supply chain + ship** | Allowlisted Verdaccio and Harbor registries; Tekton rebuilds every publish from source, runs the security gates and signs it (Chains + cosign). |
 
@@ -109,6 +128,11 @@ flowchart LR
         subgraph SBX["Sandbox node pool - Kata microVMs"]
             S1["agent-sandbox<br/>per project: files + Vite"]
         end
+        RT["App runtime<br/>OpenUI renderer, CopilotKit"]
+        CUBE["Cube<br/>semantic layer + cache"]
+        CONN["Connectors<br/>Trino, ADBC, MCP tools"]
+        AF["Airflow<br/>DAG factory"]
+        SPK["Spark operator<br/>fallback compute"]
         PREV["Preview route<br/>*.keystone-preview.net<br/>ext_authz token check"]
         REST["PostgREST<br/>entity API"]
         VK[("Valkey<br/>progress streams")]
@@ -119,6 +143,10 @@ flowchart LR
         BAO[("OpenBao")]
         TEK["Tekton + Chains<br/>clean builds, provenance"]
         REG[("Verdaccio + Harbor<br/>allowlisted packages, images")]
+    end
+
+    subgraph FDP["Firm data platforms - queried in place"]
+        LAKE[("Databricks, Snowflake, Fabric<br/>Unity Catalog, Purview<br/>(AWS: Redshift, EMR)")]
     end
 
     subgraph EXT["Managed LLM APIs - enterprise agreement"]
@@ -142,6 +170,10 @@ flowchart LR
     APPU --> GW
     GW --> CEPH
     GW --> REST --> APPDB
+    GW --> RT --> CUBE --> CONN -->|"viewer's own token (OBO)"| LAKE
+    WRK -->|"schemas, metric defs"| CONN
+    WRK --> AF -->|"job as app principal"| LAKE
+    AF --> SPK
     BAO --> GW
 ```
 
@@ -167,9 +199,11 @@ Every diagram in the repo (27), grouped by document. Links jump to the heading a
 | 8 | [Failure path (non-technical user never sees a broken preview)](docs/design.md#failure-path-non-technical-user-never-sees-a-broken-preview) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | Rollback, best-of-3 escalation, plain-language message, CoE failure queue |
 | 9 | [LLM resilience](docs/design.md#llm-resilience) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | What runs when the coder fleet is busy or down (degrade by rung) |
 | 10 | [Preview path](docs/design.md#preview-path) | [7. Sandbox and preview](docs/design.md#7-sandbox-and-preview) | Sequence | Signed 60s token, Envoy ext_authz, separate preview domain |
-| 11 | [How it fits together](docs/design.md#how-it-fits-together) | [8. App data service](docs/design.md#8-app-data-service) | Flowchart | Entity spec → spec compiler → schema, RLS, PostgREST, Atlas, generators |
-| 12 | [Tenancy and API](docs/design.md#tenancy-and-api) | [8. App data service](docs/design.md#8-app-data-service) | Sequence | A published app reading data: gateway, PostgREST, role, RLS |
-| 13 | [Schema changes on live data](docs/design.md#schema-changes-on-live-data) | [8. App data service](docs/design.md#8-app-data-service) | Flowchart | Spec diff → Atlas plan → confirm destructive changes → backup → apply |
+| 11 | [How it fits together](docs/design.md#how-it-fits-together) | [8. Data access](docs/design.md#8-data-access) | Flowchart | Entity spec → spec compiler → schema, RLS, PostgREST, Atlas, generators |
+| 12 | [Tenancy and API](docs/design.md#tenancy-and-api) | [8. Data access](docs/design.md#8-data-access) | Sequence | A published app reading data: gateway, PostgREST, role, RLS |
+| 13 | [Schema changes on live data](docs/design.md#schema-changes-on-live-data) | [8. Data access](docs/design.md#8-data-access) | Flowchart | Spec diff → Atlas plan → confirm destructive changes → backup → apply |
+| 13a | [Data app read path](docs/design.md#data-app-read-path) | [8. Data access](docs/design.md#8-data-access) | Sequence | Viewer → OpenUI runtime → Cube (cache, row security) → on-behalf-of token → Databricks / Snowflake / Fabric |
+| 13b | [Pipelines](docs/design.md#pipelines-airflow-orchestrates-compute-runs-where-the-data-lives) | [8. Data access](docs/design.md#8-data-access) | Flowchart | Pipeline spec → validation → DAG factory → Airflow → Databricks Jobs / Spark → quality gates → lakehouse → Cube |
 | 14 | [Trust boundaries](docs/design.md#trust-boundaries) | [9. Security](docs/design.md#9-security-containing-the-attack-vectors) | Flowchart | Trusted, model, untrusted, supply-chain and publish zones; what each may reach |
 | 15 | [Supply chain pipeline (the internal-registry approach)](docs/design.md#supply-chain-pipeline-the-internal-registry-approach) | [9. Security](docs/design.md#9-security-containing-the-attack-vectors) | Flowchart | npm packages and model weights from ingest to signed, hosted artifact |
 | 16 | [Generation ladder: stop at the cheapest rung that works](docs/design.md#generation-ladder-stop-at-the-cheapest-rung-that-works) | [10. Cost](docs/design.md#10-cost-template-first-generation) | Flowchart | Rungs 1-4 from template instantiation to from-scratch, with fix loop |
@@ -184,7 +218,7 @@ Every diagram in the repo (27), grouped by document. Links jump to the heading a
 
 | # | Diagram | Section | Type | What it shows |
 |---|---|---|---|---|
-| 23 | [Trust boundaries](docs/threat-model.md#trust-boundaries) | [Trust boundaries](docs/threat-model.md#trust-boundaries) | Flowchart | The 6 boundaries the STRIDE tables are organised by |
+| 23 | [Trust boundaries](docs/threat-model.md#trust-boundaries) | [Trust boundaries](docs/threat-model.md#trust-boundaries) | Flowchart | The 8 boundaries (incl. firm data platforms and external clients) the STRIDE tables are organised by |
 
 ### Research (Lovable)
 
@@ -200,9 +234,9 @@ Every diagram in the repo (27), grouped by document. Links jump to the heading a
 | | |
 |---|---|
 | Design point | 20k builders · 2k daily active · ~200 concurrent sessions · ~5k published apps (10× headroom) |
-| LLM spend, year 1 | **~$0.17M/yr** template-first (~$6.90 per daily-active builder per month) vs ~$0.43M without templates |
-| LLM spend, 10× scale | ~$1.7M/yr with templates vs ~$4.3M without: **templates save ~$2.6M/yr** |
-| Prompt caching | Worth ~$92k/yr in year 1 (~$0.26M without it) |
+| LLM spend, year 1 | **~$0.08M/yr** as designed (OpenUI apps write views, not code: ~2.7× cheaper per turn); ~$0.8M at 10× |
+| Warehouse compute, year 1 | **~$0.48M/yr** (pipelines ~$0.44M, dashboard queries ~$0.05M with an 80% Cube cache hit): **~6× the LLM bill**, so caching and pipeline budgets are the main levers |
+| Custom variant alone | ~$0.17M/yr template-first vs ~$0.43M without; templates save ~$2.6M/yr at 10× |
 | SLOs | Preview p50 < 10s on template paths · ≥ 90% generation success · 99.9% published apps |
 
 All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assumption and rerun.
@@ -214,7 +248,7 @@ All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assum
 | 5 minutes | This README + [design.md §0 Summary](docs/design.md#0-summary) (trade-off, decisions, OSS stack table) |
 | 30 minutes | [docs/design.md](docs/design.md) §4-13 (architecture, agent, sandbox, data, security, cost, lifecycle, SLOs, rollout) |
 | A security hat on | [docs/threat-model.md](docs/threat-model.md) (STRIDE per trust boundary) + design.md §9 |
-| An architect hat on | [docs/adr/](docs/adr/README.md) (15 decisions, with superseded ones kept) + [contracts/](contracts/) |
+| An architect hat on | [docs/adr/](docs/adr/README.md) (19 decisions, with superseded ones kept) + [contracts/](contracts/) |
 | A finance hat on | `python3 cost-model/cost_model.py` |
 | A preference for pictures | [Diagram index](#diagram-index): all 27 diagrams, one click each |
 | A preference for clicking | [Interactive explorer](https://akbarsha03.github.io/keystone/): zoom from concepts to components to flows |
@@ -228,16 +262,16 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | Section | Overview |
 |---|---|
 | [0. Summary](docs/design.md#0-summary) | The one idea, principles, scale assumptions, the open-source trade-off, key decisions with rejected alternatives, full OSS stack table with Azure (AWS) equivalents |
-| [4. Product and users](docs/design.md#4-product-and-users) | Personas (non-technical builders, engineers), scope, core user journey |
+| [4. Product and users](docs/design.md#4-product-and-users) | Personas and audiences, scope, the three app types (data, functional, custom), core user journey |
 | [5. Architecture](docs/design.md#5-architecture) | Layered overview, container view, durable request lifecycle (Temporal), platform data model, deployment stamps |
 | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Router and coder models as managed APIs (Foundry, Bedrock, OpenRouter) behind LiteLLM, classification-based routing, agent loop, failure path, LLM resilience, promptfoo eval gate |
 | [7. Sandbox and preview](docs/design.md#7-sandbox-and-preview) | agent-sandbox + Kata microVMs, warm pool sizing, Cilium egress, preview path on a separate domain |
-| [8. App data service](docs/design.md#8-app-data-service) | PostgREST over schema per app, per-app token binding, RLS and column grants, spec compiler + Atlas migrations |
-| [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Trust boundaries, 16 attack vectors and controls, supply-chain pipeline for packages and model weights |
-| [10. Cost: template-first generation](docs/design.md#10-cost-template-first-generation) | Generation ladder, template library, prompt-cache layout, cost levers, annual token spend |
-| [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Publish tiers T0-T3 (OPA), publish workflow (Tekton + Chains), shared app host, app lifecycle and eject |
+| [8. Data access](docs/design.md#8-data-access) | Data apps: connector catalog, Cube semantic layer, viewer identity (on-behalf-of), Airflow + Spark pipelines, finance-grade numbers. Functional apps: PostgREST over schema per app, per-app token binding, RLS and column grants, spec compiler + Atlas migrations |
+| [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Trust boundaries, 23 attack vectors and controls (incl. generated queries, confused deputy, injection through data, export, small-cell inference, pipelines, cross-client), supply-chain pipeline |
+| [10. Cost: template-first generation](docs/design.md#10-cost-template-first-generation) | Two running costs (LLM tokens, warehouse compute), generation ladder, template library, prompt-cache layout, cost levers, annual spend |
+| [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Publish tiers T0-T4 (OPA, incl. external clients and SOX maker-checker), publish workflow (Tekton + Chains), shared app host, app lifecycle and eject |
 | [12. Observability and SLOs](docs/design.md#12-observability-and-slos) | SLOs and telemetry (OpenTelemetry, Prometheus, Jaeger, OpenSearch, Langfuse) |
-| [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Spike, pilot, expand, firm-wide phases with exit criteria; team of ~10 |
+| [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Spike, pilot, expand, firm-wide phases with exit criteria; team of ~12 + data stewards |
 | [14. Risks and open questions](docs/design.md#14-risks-and-open-questions) | Risks with impact and mitigation |
 | [15. Out of scope (v1)](docs/design.md#15-out-of-scope-v1) | What v1 deliberately leaves out |
 
@@ -277,7 +311,7 @@ Every page in the repo, with what you'll find there. Section links jump straight
 |---|---|
 | [contracts/entity-spec.schema.json](contracts/entity-spec.schema.json) | App data model (JSON Schema). Compiled into the Postgres schema, column grants, RLS policies, PostgREST config and Atlas desired state; drives the generators |
 | [contracts/data-service.openapi.yaml](contracts/data-service.openapi.yaml) | PostgREST data API for the example app, including how a request is authorized end to end |
-| [contracts/agent-tools.json](contracts/agent-tools.json) | The 6 tools the coder model can call (OpenAI-compatible, via LiteLLM), with server-side validation rules |
+| [contracts/agent-tools.json](contracts/agent-tools.json) | The 12 tools the model can call (views, metrics, datasets, pipeline spec, and file edits for the custom variant), with server-side validation rules |
 | [contracts/sandbox.ts](contracts/sandbox.ts) | Thin sandbox interface over agent-sandbox + Kata (E2B fallback) |
 | [contracts/template.schema.json](contracts/template.schema.json) | Template manifest (`template.json`) that drives matching, parameters and generators |
 | [cost-model/cost_model.py](cost-model/cost_model.py) | Runnable model: scale → tokens per rung → $/year, with the value of templates and prompt caching; self-checking |
@@ -297,11 +331,13 @@ Every page in the repo, with what you'll find there. Section links jump straight
 
 ## What we build vs what we adopt
 
-**Adopted (open source):** Kubernetes, Cilium, Envoy Gateway, Keycloak, LiteLLM, Temporal, Valkey, CloudNativePG, PostgREST, Atlas, OPA, agent-sandbox, Kata Containers, Rook-Ceph, OpenBao, Forgejo, Verdaccio, Harbor, Tekton + Chains, cosign, Semgrep, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype, OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse, promptfoo, Plop, ts-morph, Next.js, Argo CD, OpenTofu.
+**Adopted (open source):** Kubernetes, Cilium, Envoy Gateway, Keycloak, LiteLLM, Temporal, Valkey, CloudNativePG, PostgREST, Atlas, OPA, agent-sandbox, Kata Containers, Rook-Ceph, OpenBao, Forgejo, Verdaccio, Harbor, Tekton + Chains, cosign, Semgrep, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype, OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse, promptfoo, Plop, ts-morph, Next.js, Argo CD, OpenTofu; for data: OpenUI, CopilotKit + AG-UI, Cube, Trino, ADBC / Arrow, SQLGlot, OpenMetadata, Airflow, dbt Core, Spark operator, Delta Lake / Iceberg.
 
 **Consumed as managed APIs (not self-run):** the LLMs: Azure AI Foundry, AWS Bedrock, OpenRouter (non-confidential only).
 
-**Built (the product):** Temporal workflows (agent turn, publish, lifecycle), the spec compiler, the agent tools, Rego policies, the template catalog with generators and context cards, and the builder UI.
+**Connected to, not replaced:** the firm's data platforms (Databricks, Snowflake, Fabric, Unity Catalog, Purview) and Entra ID.
+
+**Built (the product):** Temporal workflows (agent turn, publish, lifecycle), the spec compiler, the agent tools, Rego policies, the template catalog with generators and context cards, the builder UI, the `@corp/ui` component catalog for OpenUI, the pipeline-spec → DAG factory, and the connector MCP servers.
 
 ## Validation
 
