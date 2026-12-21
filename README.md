@@ -6,7 +6,7 @@ This repo is a **system design**, not an implementation: a take-home for a princ
 
 > Infrastructure: **Azure**, with the AWS equivalent in brackets as `(AWS: …)`. Everything above the VM layer is open source and identical on both.
 
-> 🔎 **[Explore the design interactively](https://akbarsha03.github.io/keystone/)**: start from 8 high-level concepts and zoom into components, then flows (data access, pipelines, retrieval, observability, publish pipeline, generation ladder, isolation layers, supply chain, rollout). The side panel explains whatever you select in plain English (green box), then the key point, numbers, stack and doc links. Builder platform → Builder UI + BFF has a live preview of the visual builder. Source: [prototype/keystone-explorer.html](prototype/keystone-explorer.html).
+> 🔎 **[Explore the design interactively](https://akbarsha03.github.io/keystone/)**: start from 8 high-level concepts and zoom into components, then flows (data access, pipelines, retrieval, observability, publish pipeline, generation ladder, isolation layers, supply chain, rollout). The side panel summarises whatever you select (green box), then the key point, numbers, stack and doc links. Builder platform → Builder UI + BFF has a live preview of the visual builder. Source: [prototype/keystone-explorer.html](prototype/keystone-explorer.html).
 
 ## The one idea
 
