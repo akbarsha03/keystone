@@ -2,13 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://keystone.corp/schemas/entity-spec.schema.json",
   "title": "Keystone app entity spec",
+  "$comment": "Server-side semantic checks, beyond this schema: (1) ownerField must reference a field of type user in the same entity; (2) every role in a rule must be declared in spec.roles; (3) refEntityId must reference an entity in this spec; (4) stable IDs are unique and immutable, new ones are platform-assigned; (5) no field classification may exceed spec.classification; (6) classification downgrades and any access-rule change that widens who can read or write are treated as destructive: they need the user's explicit confirmation and, at T2+, re-approval; (7) user-typed owner fields are server-controlled (set to the caller on create, changeable only by a role allowed by the update rule), and RLS policies are compiled with WITH CHECK so a written row must still satisfy the rule.",
   "description": "The single source for an app's data model. The rung-2 generators emit UI from it, the data service builds the entity API from it, the platform diffs two versions of it to generate migrations, and RLS policies are compiled from its access rules. The LLM edits this spec via the update_entity_spec tool; it never writes SQL. See docs/design.md §8.",
   "type": "object",
-  "required": ["specVersion", "appId", "classification", "entities"],
+  "required": [
+    "specVersion",
+    "appId",
+    "classification",
+    "entities"
+  ],
   "additionalProperties": false,
   "properties": {
-    "specVersion": { "const": 1 },
-    "appId": { "type": "string", "pattern": "^[a-z0-9-]{3,40}$" },
+    "specVersion": {
+      "const": 1
+    },
+    "appId": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{3,40}$",
+      "description": "Informational. The server ignores this value and pins the spec to the project of the authenticated session."
+    },
     "classification": {
       "description": "Highest data classification the app may hold. Drives the publish tier (design.md §11). A field may not exceed it.",
       "$ref": "#/$defs/classification"
@@ -16,13 +28,18 @@
     "roles": {
       "description": "App-level roles, mapped to Entra groups at publish time.",
       "type": "array",
-      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]{1,30}$" },
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{1,30}$"
+      },
       "uniqueItems": true
     },
     "entities": {
       "type": "array",
       "minItems": 1,
-      "items": { "$ref": "#/$defs/entity" }
+      "items": {
+        "$ref": "#/$defs/entity"
+      }
     }
   },
   "$defs": {
@@ -31,74 +48,217 @@
       "type": "string",
       "pattern": "^(ent|fld)_[a-z0-9]{8}$"
     },
-    "name": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]{0,40}$" },
-    "classification": { "enum": ["public", "internal", "confidential", "pii", "client"] },
+    "name": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9]{0,40}$"
+    },
+    "classification": {
+      "enum": [
+        "public",
+        "internal",
+        "confidential",
+        "pii",
+        "client"
+      ]
+    },
     "entity": {
       "type": "object",
-      "required": ["id", "name", "fields", "access"],
+      "required": [
+        "id",
+        "name",
+        "fields",
+        "access"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/stableId" },
-        "name": { "$ref": "#/$defs/name" },
-        "label": { "type": "string", "maxLength": 60 },
-        "fields": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/field" } },
-        "access": { "$ref": "#/$defs/access" }
+        "id": {
+          "$ref": "#/$defs/stableId"
+        },
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/field"
+          }
+        },
+        "access": {
+          "$ref": "#/$defs/access"
+        }
       }
     },
     "field": {
       "type": "object",
-      "required": ["id", "name", "type"],
+      "required": [
+        "id",
+        "name",
+        "type",
+        "classification"
+      ],
       "additionalProperties": false,
       "properties": {
-        "id": { "$ref": "#/$defs/stableId" },
-        "name": { "$ref": "#/$defs/name" },
-        "label": { "type": "string", "maxLength": 60 },
-        "type": { "enum": ["text", "longtext", "number", "money", "boolean", "date", "datetime", "enum", "user", "ref"] },
-        "required": { "type": "boolean", "default": false },
-        "unique": { "type": "boolean", "default": false },
-        "classification": { "$ref": "#/$defs/classification", "default": "internal" },
-        "enumValues": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "refEntityId": { "$ref": "#/$defs/stableId" }
+        "id": {
+          "$ref": "#/$defs/stableId"
+        },
+        "name": {
+          "$ref": "#/$defs/name"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "type": {
+          "enum": [
+            "text",
+            "longtext",
+            "number",
+            "money",
+            "boolean",
+            "date",
+            "datetime",
+            "enum",
+            "user",
+            "ref"
+          ]
+        },
+        "required": {
+          "type": "boolean",
+          "default": false
+        },
+        "unique": {
+          "type": "boolean",
+          "default": false
+        },
+        "classification": {
+          "$ref": "#/$defs/classification",
+          "description": "Required, no default. The server also runs a PII detector on field names/labels and refuses a lower classification than it infers."
+        },
+        "enumValues": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "refEntityId": {
+          "$ref": "#/$defs/stableId"
+        }
       },
       "allOf": [
-        { "if": { "properties": { "type": { "const": "enum" } } }, "then": { "required": ["enumValues"] } },
-        { "if": { "properties": { "type": { "const": "ref" } } }, "then": { "required": ["refEntityId"] } }
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "enum"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "enumValues"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "ref"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "refEntityId"
+            ]
+          }
+        }
       ]
     },
     "rule": {
       "description": "Who a rule admits. Compiled into Postgres RLS policies; the user's Entra identity is set on the connection by the data service.",
       "oneOf": [
-        { "const": "app_users" },
-        { "const": "nobody" },
         {
-          "type": "object",
-          "required": ["ownerField"],
-          "additionalProperties": false,
-          "properties": { "ownerField": { "$ref": "#/$defs/stableId", "description": "A field of type 'user'; admits the row's owner." } }
+          "const": "app_users"
+        },
+        {
+          "const": "nobody"
         },
         {
           "type": "object",
-          "required": ["roles"],
+          "required": [
+            "ownerField"
+          ],
           "additionalProperties": false,
-          "properties": { "roles": { "type": "array", "items": { "type": "string" }, "minItems": 1 } }
+          "properties": {
+            "ownerField": {
+              "$ref": "#/$defs/stableId",
+              "description": "A field of type 'user'; admits the row's owner."
+            }
+          }
         },
         {
           "type": "object",
-          "required": ["anyOf"],
+          "required": [
+            "roles"
+          ],
           "additionalProperties": false,
-          "properties": { "anyOf": { "type": "array", "items": { "$ref": "#/$defs/rule" }, "minItems": 2 } }
+          "properties": {
+            "roles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": [
+            "anyOf"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "anyOf": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rule"
+              },
+              "minItems": 2
+            }
+          }
         }
       ]
     },
     "access": {
       "type": "object",
-      "required": ["read", "create", "update", "delete"],
+      "required": [
+        "read",
+        "create",
+        "update",
+        "delete"
+      ],
       "additionalProperties": false,
       "properties": {
-        "read": { "$ref": "#/$defs/rule" },
-        "create": { "$ref": "#/$defs/rule" },
-        "update": { "$ref": "#/$defs/rule" },
-        "delete": { "$ref": "#/$defs/rule" }
+        "read": {
+          "$ref": "#/$defs/rule"
+        },
+        "create": {
+          "$ref": "#/$defs/rule"
+        },
+        "update": {
+          "$ref": "#/$defs/rule"
+        },
+        "delete": {
+          "$ref": "#/$defs/rule"
+        }
       }
     }
   },
@@ -107,22 +267,62 @@
       "specVersion": 1,
       "appId": "vendor-contracts",
       "classification": "confidential",
-      "roles": ["procurement_admin"],
+      "roles": [
+        "procurement_admin"
+      ],
       "entities": [
         {
           "id": "ent_a1b2c3d4",
           "name": "Contract",
           "fields": [
-            { "id": "fld_00000001", "name": "vendor", "type": "text", "required": true },
-            { "id": "fld_00000002", "name": "value", "type": "money", "classification": "confidential" },
-            { "id": "fld_00000003", "name": "renewalDate", "type": "date", "required": true },
-            { "id": "fld_00000004", "name": "owner", "type": "user", "required": true }
+            {
+              "id": "fld_00000001",
+              "name": "vendor",
+              "type": "text",
+              "required": true,
+              "classification": "internal"
+            },
+            {
+              "id": "fld_00000002",
+              "name": "value",
+              "type": "money",
+              "classification": "confidential"
+            },
+            {
+              "id": "fld_00000003",
+              "name": "renewalDate",
+              "type": "date",
+              "required": true,
+              "classification": "internal"
+            },
+            {
+              "id": "fld_00000004",
+              "name": "owner",
+              "type": "user",
+              "required": true,
+              "classification": "internal"
+            }
           ],
           "access": {
             "read": "app_users",
             "create": "app_users",
-            "update": { "anyOf": [{ "ownerField": "fld_00000004" }, { "roles": ["procurement_admin"] }] },
-            "delete": { "roles": ["procurement_admin"] }
+            "update": {
+              "anyOf": [
+                {
+                  "ownerField": "fld_00000004"
+                },
+                {
+                  "roles": [
+                    "procurement_admin"
+                  ]
+                }
+              ]
+            },
+            "delete": {
+              "roles": [
+                "procurement_admin"
+              ]
+            }
           }
         }
       ]

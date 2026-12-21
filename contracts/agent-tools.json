@@ -47,7 +47,7 @@
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string", "pattern": "^(@[a-z0-9-]+/)?[a-z0-9._-]+$" },
-          "version": { "type": "string", "description": "Semver range; defaults to the allowlisted version." },
+          "version": { "type": "string", "pattern": "^[\\^~]?\\d+(\\.\\d+){0,2}(-[0-9A-Za-z.]+)?$", "maxLength": 40, "description": "Plain semver version or ^/~ range only; no URLs, git refs, tarballs, aliases or tags. Defaults to the allowlisted version. Server side: parsed with npm-package-arg, any type other than range/version rejected, resolved name@version checked against the allowlist, and every lockfile resolved/integrity entry must point at the internal registry." },
           "reason": { "type": "string", "maxLength": 200, "description": "Logged to the audit trail." }
         }
       }

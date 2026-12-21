@@ -43,7 +43,8 @@ paths:
           explode: true
         - name: sort
           in: query
-          schema: { type: string, example: '-renewalDate' }
+          description: Field name with optional '-' for descending. Must match a field the caller may read in the spec; mapped to a quoted identifier taken from the spec, never from the raw input.
+          schema: { type: string, pattern: '^-?[A-Za-z][A-Za-z0-9]{0,40}$', example: '-renewalDate' }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
@@ -230,6 +231,11 @@ components:
           description: Keyed by field name; fields the caller may not see are omitted.
     RecordInput:
       type: object
+      description: |
+        Only fields declared in the spec are accepted (unknown keys rejected). Owner (user-typed)
+        fields named in an ownerField rule are server-controlled: set to the caller on create, and
+        changes refused unless the caller passes the entity's update rule via a role. RLS policies
+        carry WITH CHECK, so the written row must still satisfy the access rule.
       required: [fields]
       properties:
         fields: { type: object, additionalProperties: true }
@@ -246,7 +252,7 @@ components:
             properties:
               kind: { type: string, enum: [add_entity, add_field, rename_field, rename_entity, change_type, drop_field, drop_entity, change_access] }
               target: { type: string, description: Stable ID of the entity or field }
-              destructive: { type: boolean }
+              destructive: { type: boolean, description: 'True for drops, renames, type changes, classification downgrades and any change_access that widens access.' }
               impact: { type: string, example: 'Deletes Owner for 1,240 records' }
     Problem:
       type: object

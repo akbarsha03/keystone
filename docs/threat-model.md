@@ -82,6 +82,7 @@ flowchart LR
 | STRIDE | Threat | Control |
 |---|---|---|
 | S | Typosquat or **slopsquat** package | Only the internal registry is reachable; add_dependency checks the curated allowlist (V1, V2) |
+| S | Allowlist bypass via version spec (`npm:` alias, git URL, tarball) | `version` restricted to semver; parsed with npm-package-arg; resolved name@version re-checked; lockfile entries must resolve to the internal registry |
 | T | Compromised new version of an allowlisted package | 14-day quarantine, SCA + malware scan on ingest, continuous re-scan (V1) |
 | E | Install scripts execute malware | `npm ci --ignore-scripts`, lockfile with integrity hashes (V1) |
 | T | Runtime script from a public CDN bypasses the registry | Lint rejects external URLs; CSP `script-src 'self'` at the ingress (V3) |
@@ -103,6 +104,9 @@ flowchart LR
 | T | SQL injection | No SQL from apps; filters validated against the spec and always bound as parameters |
 | I | Over-exposure of classified fields | Fields tagged by classification; responses filtered by caller clearance |
 | T | Destructive schema change wipes data | Spec-diff migrations, plain-English confirm, backup, 30-day soft keep (ADR-0005) |
+| T | **Mass assignment**: client sets or changes the owner field to take over rows | Owner fields server-controlled; RLS `WITH CHECK` on writes; unknown fields rejected |
+| E | **Prompt-injected spec change widens access** or downgrades classification | Semantic validation (ownerField type, declared roles); widening and downgrades treated as destructive: user confirm + T2+ re-approval (ADR-0005) |
+| T | ORDER BY / filter injection | Sort and filter fields mapped to quoted identifiers from the spec; pattern-validated |
 | D | One app starves a shared cluster | Per-app quotas on rows, storage and requests/min |
 
 ### 7. Publish pipeline

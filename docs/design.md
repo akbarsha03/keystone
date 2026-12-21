@@ -395,6 +395,8 @@ Internal tools almost always need stored data and login. Generated apps get both
 - **Generic entity API** driven by the same JSON entity spec the rung-2 generator emits: `GET/POST/PATCH/DELETE /apps/{appId}/entities/{entity}` with filter, sort, page.
 - Generated code only ever calls **`@corp/data-client`**. It sends the user's Entra token. **No database credentials exist anywhere in generated code.**
 - The data service validates the token, sets the user's claims on the connection, and Postgres **RLS** policies (generated from the spec, e.g. `owner = current_user_oid()`, or role-based) decide what rows they see.
+- **Authorization is validated, not trusted.** The spec's `appId` is ignored and pinned to the session's project. `ownerField` must point at a `user` field of the same entity; every rule role must be declared in the spec. Owner fields are server-controlled (set to the caller on create), and RLS policies carry `WITH CHECK` so a written row must still satisfy the rule. Sort and filter fields map to identifiers from the spec, never from raw input.
+- **Widening access is destructive.** Classification downgrades and access-rule changes that widen who can read or write need the user's confirmation and, at T2+, re-approval, like a column drop.
 - Ceiling: no custom server-side logic in v1. A later "functions" tier adds it.
 
 ```mermaid
