@@ -167,6 +167,7 @@ All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assum
 | A security hat on | [docs/threat-model.md](docs/threat-model.md) (STRIDE per trust boundary) + design.md §9 |
 | An architect hat on | [docs/adr/](docs/adr/README.md) (14 decisions, with superseded ones kept) + [contracts/](contracts/) |
 | A finance hat on | `python3 cost-model/cost_model.py` |
+| A preference for pictures | [Diagram index](#diagram-index): all 27 diagrams, one click each |
 
 ## Documentation index
 
@@ -240,6 +241,52 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | ↳ [2. How Lovable is likely built](docs/research/lovable.md#2-how-lovable-is-likely-built) | Public facts, inferred architecture, request lifecycle |
 | ↳ [3. Scaling challenges and how they likely solved them](docs/research/lovable.md#3-scaling-challenges-and-how-they-likely-solved-them) | Challenges → fixes (sandboxes, cost, vendor risk, security) |
 | ↳ [Sources](docs/research/lovable.md#sources) | Links to Lovable, Modal and other sources |
+
+## Diagram index
+
+Every diagram in the repo (27), grouped by document. Links jump to the heading above each diagram; GitHub renders them all.
+
+### System design
+
+| # | Diagram | Section | Type | What it shows |
+|---|---|---|---|---|
+| 1 | [Core user journey](docs/design.md#core-user-journey) | [4. Product and users](docs/design.md#4-product-and-users) | Flowchart | From creating a project to a live, governed app and its lifecycle |
+| 2 | [Layered overview](docs/design.md#layered-overview) | [5. Architecture](docs/design.md#5-architecture) | Flowchart | The six layers and what may cross between them (also in this README) |
+| 3 | [Container view](docs/design.md#container-view) | [5. Architecture](docs/design.md#5-architecture) | Flowchart | Every service in a stamp and how they connect |
+| 4 | [Request lifecycle: one prompt → updated preview (durable)](docs/design.md#request-lifecycle-one-prompt--updated-preview-durable) | [5. Architecture](docs/design.md#5-architecture) | Sequence | One chat message through BFF, Temporal, models, sandbox and git, with streaming |
+| 5 | [Platform data model](docs/design.md#platform-data-model) | [5. Architecture](docs/design.md#5-architecture) | Entity-relationship | Users, projects, messages, versions, deployments, templates |
+| 6 | [Deployment stamps (residency)](docs/design.md#deployment-stamps-residency) | [5. Architecture](docs/design.md#5-architecture) | Flowchart | One stamp per geography, global directory, warm DR stamp |
+| 7 | [Agent loop (a Temporal workflow)](docs/design.md#agent-loop-a-temporal-workflow) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | Classify, pick a rung, tool calls, checks, retries, commit |
+| 8 | [Failure path (non-technical user never sees a broken preview)](docs/design.md#failure-path-non-technical-user-never-sees-a-broken-preview) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | Rollback, best-of-3 escalation, plain-language message, CoE failure queue |
+| 9 | [LLM resilience](docs/design.md#llm-resilience) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | What runs when the coder fleet is busy or down (degrade by rung) |
+| 10 | [Preview path](docs/design.md#preview-path) | [7. Sandbox and preview](docs/design.md#7-sandbox-and-preview) | Sequence | Signed 60s token, Envoy ext_authz, separate preview domain |
+| 11 | [How it fits together](docs/design.md#how-it-fits-together) | [8. App data service](docs/design.md#8-app-data-service) | Flowchart | Entity spec → spec compiler → schema, RLS, PostgREST, Atlas, generators |
+| 12 | [Tenancy and API](docs/design.md#tenancy-and-api) | [8. App data service](docs/design.md#8-app-data-service) | Sequence | A published app reading data: gateway, PostgREST, role, RLS |
+| 13 | [Schema changes on live data](docs/design.md#schema-changes-on-live-data) | [8. App data service](docs/design.md#8-app-data-service) | Flowchart | Spec diff → Atlas plan → confirm destructive changes → backup → apply |
+| 14 | [Trust boundaries](docs/design.md#trust-boundaries) | [9. Security](docs/design.md#9-security-containing-the-attack-vectors) | Flowchart | Trusted, model, untrusted, supply-chain and publish zones; what each may reach |
+| 15 | [Supply chain pipeline (the internal-registry approach)](docs/design.md#supply-chain-pipeline-the-internal-registry-approach) | [9. Security](docs/design.md#9-security-containing-the-attack-vectors) | Flowchart | npm packages and model weights from ingest to signed, hosted artifact |
+| 16 | [Generation ladder: stop at the cheapest rung that works](docs/design.md#generation-ladder-stop-at-the-cheapest-rung-that-works) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Flowchart | Rungs 1-4 from template instantiation to from-scratch, with fix loop |
+| 17 | [Rung 2 in detail: the model writes a spec, not code](docs/design.md#rung-2-in-detail-the-model-writes-a-spec-not-code) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Sequence | Router emits a JSON spec, generators write ~80% of the code |
+| 18 | [Convert any app into a template](docs/design.md#convert-any-app-into-a-template) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Flowchart | Sanitize, parameterize, extract generators, gate, review, publish |
+| 19 | [Prefix cache layout (order matters)](docs/design.md#prefix-cache-layout-order-matters) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Flowchart | Prompt layers from most to least shared for vLLM prefix caching |
+| 20 | [Publish pipeline (a Temporal workflow)](docs/design.md#publish-pipeline-a-temporal-workflow) | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Sequence | OPA tier, Tekton build and gates, approvals, migration, atomic route switch |
+| 21 | [Lifecycle (Temporal schedules drive it)](docs/design.md#lifecycle-temporal-schedules-drive-it) | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | State machine | Draft, published, flagged, archived, handover, ejected |
+| 22 | [Phases (gated on exit criteria, not dates)](docs/design.md#phases-gated-on-exit-criteria-not-dates) | [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Flowchart | Spike → pilot → expand → firm-wide, with exit criteria |
+
+### Security
+
+| # | Diagram | Section | Type | What it shows |
+|---|---|---|---|---|
+| 23 | [Trust boundaries](docs/threat-model.md#trust-boundaries) | [Trust boundaries](docs/threat-model.md#trust-boundaries) | Flowchart | The 6 boundaries the STRIDE tables are organised by |
+
+### Research (Lovable)
+
+| # | Diagram | Section | Type | What it shows |
+|---|---|---|---|---|
+| 24 | [1. What Lovable offers](docs/research/lovable.md#1-what-lovable-offers) | [1. What Lovable offers](docs/research/lovable.md#1-what-lovable-offers) | Mind map | Lovable feature map |
+| 25 | [Inferred high-level architecture](docs/research/lovable.md#inferred-high-level-architecture) | [2. How Lovable is likely built](docs/research/lovable.md#2-how-lovable-is-likely-built) | Flowchart | Lovable's likely architecture (Modal sandboxes, context selection, publish) |
+| 26 | [Request lifecycle (one prompt → updated preview)](docs/research/lovable.md#request-lifecycle-one-prompt--updated-preview) | [2. How Lovable is likely built](docs/research/lovable.md#2-how-lovable-is-likely-built) | Sequence | Lovable's prompt-to-preview flow |
+| 27 | [3. Scaling challenges and how they likely solved them](docs/research/lovable.md#3-scaling-challenges-and-how-they-likely-solved-them) | [3. Scaling challenges and how they likely solved them](docs/research/lovable.md#3-scaling-challenges-and-how-they-likely-solved-them) | Flowchart | Scaling challenges and the fixes Lovable used |
 
 ## What we build vs what we adopt
 
