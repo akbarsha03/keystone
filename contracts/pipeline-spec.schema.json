@@ -19,7 +19,9 @@
       "maxItems": 20,
       "items": {
         "type": "string",
-        "description": "A dataset ID bound to this project (server-checked)"
+        "pattern": "^[a-z][a-z0-9_.-]{0,126}$",
+        "maxLength": 127,
+        "description": "A dataset ID bound to this project; resolved server-side to a relation and quoted as an identifier (patterns checked with full-match, newlines rejected)"
       }
     },
     "transforms": {
@@ -208,7 +210,9 @@
                 "properties": {
                   "source": {
                     "type": "string",
-                    "description": "A bound dataset ID"
+                    "pattern": "^[a-z][a-z0-9_.-]{0,126}$",
+                    "maxLength": 127,
+                    "description": "Must be one of spec.sources; resolved server-side to a relation and quoted as an identifier (patterns checked with full-match, newlines rejected)"
                   },
                   "tolerancePct": {
                     "type": "number",
@@ -242,20 +246,24 @@
                 "required": [
                   "source",
                   "sourceColumn",
-                  "tolerance"
+                  "tolerancePct"
                 ],
                 "properties": {
                   "source": {
                     "type": "string",
-                    "description": "A bound dataset ID"
+                    "pattern": "^[a-z][a-z0-9_.-]{0,126}$",
+                    "maxLength": 127,
+                    "description": "Must be one of spec.sources; resolved server-side to a relation and quoted as an identifier (patterns checked with full-match, newlines rejected)"
                   },
                   "sourceColumn": {
                     "type": "string",
                     "pattern": "^[a-z][a-z0-9_]{0,62}$"
                   },
-                  "tolerance": {
+                  "tolerancePct": {
                     "type": "number",
-                    "minimum": 0
+                    "minimum": 0,
+                    "maximum": 1,
+                    "description": "Allowed difference as % of the source control total; OPA may tighten per tier, never loosen"
                   }
                 }
               }
