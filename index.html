@@ -161,8 +161,8 @@ const COLORS = { people: 'var(--p-people)', platform: 'var(--p-platform)', ai: '
   data: 'var(--p-data)', publish: 'var(--p-publish)', trust: 'var(--p-trust)', ops: 'var(--p-ops)' };
 
 // ===== 1. Builders & journey =====
-const PEOPLE = N('people', 'Builders & journey', 'Concept', 'Non-technical staff build internal tools; engineers can eject', {
-  about: 'Primary persona: non-technical staff (consultants, ops, HR, finance) who can describe what they want but can\'t review code. Secondary: engineers, who get "view code" and a one-way eject.',
+const PEOPLE = N('people', 'Builders & journey', 'Concept', 'Staff build dashboards and input apps on firm data', {
+  about: 'Primary persona: non-technical staff (finance, consultants, ops, HR) who can describe what they want but can\'t review code. They build data apps (dashboards, trend analysis) and functional apps (forms, input systems). Audiences: their teams, finance heads and, via T4, the firm\'s clients. Engineers get a custom variant and a one-way eject.',
   key: 'Builders can\'t review code, so every safety property has to be a platform guarantee, never a code review.',
   facts: { Builders: '~20k', 'Daily active': '~2k', 'Turns / builder / day': '~8' },
   sections: [
@@ -170,24 +170,25 @@ const PEOPLE = N('people', 'Builders & journey', 'Concept', 'Non-technical staff
       'Every safety property is enforced by the platform: login, data access, secrets, dependencies.',
       'Failures are never shown raw: the user sees the last working version and a plain-language message.',
       'Templates cover the ~10 recurring internal app types, which keeps token spend and quality under control.'] },
-    { h: 'Scope', table: [['In v1', 'Later'], ['Prompt → React app → live preview', 'Multiplayer editing'], ['Iterate in chat, versions', 'Two-way git sync'], ['Governed publish, lifecycle', 'Server-side functions, data connectors']] },
+    { h: 'App types', table: [['Type', 'What', 'Model writes'], ['Data app (~60%)', 'Dashboards, trends, KPIs on the lakehouse', 'OpenUI view + metric queries (+ pipeline spec)'], ['Functional app (~30%)', 'Forms, capture, approvals', 'OpenUI view + entity spec'], ['Custom app (~10%)', 'What the catalog can\'t express', 'Next.js code (template ladder)']] },
+    { h: 'Scope', table: [['In v1', 'Later'], ['Data + functional apps on certified data', 'T4 for clients after the pilot'], ['Iterate in chat, versions', 'ERP write-back, two-way git sync'], ['Governed publish, schedules, exports', 'Multiplayer editing']] },
   ],
   docs: [D('Design §4 Product and users', `${DESIGN}#4-product-and-users`)],
   layout: { create: [0, 0], describe: [1, 0], generate: [2, 0], iterate: [3, 0], publish: [3, 1], live: [2, 1], lifecycle: [1, 1] },
 }, [
-  N('create', 'Create project', 'Step', 'Pick a data classification up front', {
-    about: 'The builder names the project and declares its data classification (Public, Internal, Confidential, PII / client data).',
+  N('create', 'Create project', 'Step', 'App type, classification, certified data', {
+    about: 'The builder picks an app type, declares the data classification (Public, Internal, Confidential, PII / client data) and binds certified metrics, datasets or form entities from the connector catalog.',
     key: 'Classification is declared once and enforced everywhere after: publish tier, column grants and audit all read it.' }),
   N('describe', 'Describe in chat', 'Step', 'Plain language: "track vendor contracts"', {
     about: 'The builder describes the app. The router model classifies the request and extracts a structured spec (entities, fields, pages).' }),
   N('generate', 'Generate preview', 'Step', 'Template match, preview in seconds', {
-    about: 'Keystone matches a template and climbs the generation ladder only as far as needed. The preview updates live (HMR) as files change.',
+    about: 'Keystone matches a starter dashboard or form and writes an OpenUI view, rendered live on real data through the builder\'s own access. Custom apps climb the generation ladder and preview with HMR.',
     facts: { 'p50 template paths': '< 10 s', 'p95 template paths': '< 30 s', 'p95 from scratch': '< 90 s' } }),
   N('iterate', 'Iterate', 'Step', 'Chat or visual edit; every turn is a version', {
     about: 'Each turn is a git commit, so any version can be restored. Visual edits use ts-morph AST transforms and need no model at all. The loop back to "Generate" repeats as often as needed.' }),
-  N('publish', 'Publish (T0–T3)', 'Step', 'Tier from classification + audience', {
+  N('publish', 'Publish (T0–T4)', 'Step', 'Tier from classification + audience', {
     about: 'OPA decides the tier from classification, audience and the entity spec. Higher tiers add approvals.',
-    sections: [{ h: 'Tiers', table: [['Tier', 'Gate'], ['T0 private', 'None'], ['T1 team', 'Automatic gates'], ['T2 BU / confidential', '+ owners + manager approval'], ['T3 PII / firm-wide', '+ security + data-protection sign-off']] }] }),
+    sections: [{ h: 'Tiers', table: [['Tier', 'Gate'], ['T0 private', 'None'], ['T1 team', 'Automatic gates'], ['T2 BU / confidential', '+ owners + manager approval'], ['T3 PII / firm-wide', '+ security + data-protection sign-off'], ['T4 clients (read-only)', '+ partner + data owner, independence check']] }] }),
   N('live', 'Live behind SSO', 'Step', 'Served on *.apps.keystone.corp, internal only', {
     about: 'Published apps are served from the shared app host. Login, CSP and secrets come from the gateway, not from the app.' }),
   N('lifecycle', 'Lifecycle', 'Step', 'Owners, upgrades, archive, eject', {
@@ -310,10 +311,10 @@ const AI = N('ai', 'AI engine', 'Concept', 'Managed model APIs behind our own Li
 ], [['ladder', 'loop', 'rungs 3–4'], ['loop', 'litellm', 'completions'], ['litellm', 'providers', 'by data class'], ['loop', 'tools', 'tool calls'], ['evals', 'litellm', '5% canary']]);
 
 // ===== 4. Sandbox & preview =====
-const SANDBOX = N('sandbox', 'Sandbox & preview', 'Concept', 'Untrusted code in a microVM per project', {
-  about: 'Generated code runs in a Kata microVM per project, managed by kubernetes-sigs/agent-sandbox, with network egress to the internal registry only. The live preview is served on a separate domain.',
+const SANDBOX = N('sandbox', 'Sandbox & preview', 'Concept', 'Custom-app variant only: microVM per project', {
+  about: 'Only the custom (Next.js) variant has generated code; data and functional apps render in the trusted runtime. That code runs in a Kata microVM per project, managed by kubernetes-sigs/agent-sandbox, with network egress to the internal registry only. The live preview is served on a separate domain.',
   key: 'Treat generated code as untrusted code from an unknown author: own kernel, no secrets, no network except the registry.',
-  facts: { 'Peak concurrent': '~200', 'Warm pool': '~50', Limits: '2 vCPU · 4 GB', 'Idle timeout': '15 min', Nodes: '8–10' },
+  facts: { 'Peak concurrent': '~20–40', 'Warm pool': '~10', Limits: '2 vCPU · 4 GB', 'Idle timeout': '15 min', Nodes: '2–3' },
   tech: [['agent-sandbox + Kata (Cloud Hypervisor)', 'Nested-virt Dv5/Ev5 (AWS: .metal)'], ['Cilium FQDN egress', 'VNet + NSG (AWS: VPC + SG)']],
   docs: [D('Design §7 Sandbox and preview', `${DESIGN}#7-sandbox-and-preview`), D('ADR-0013', 'docs/adr/0013-agent-sandbox-kata.md')],
   layout: { iface: [0, 0], sbx: [1, 0], egress: [2, 0], registry: [3, 0], preview: [1, 1] },
@@ -335,13 +336,13 @@ const SANDBOX = N('sandbox', 'Sandbox & preview', 'Concept', 'Untrusted code in 
     sections: [{ h: 'Flow', steps: ['UI asks the BFF for a preview URL', 'BFF checks session + project RBAC', 'Returns p-{project}.keystone-preview.net/?t=<60 s token>', 'iframe (sandbox attr) loads it; Envoy ext_authz checks the token → preview-only cookie', 'Envoy routes to the project\'s sandbox; Vite + HMR websocket'] }] }),
 ], [['iface', 'sbx', 'boot · exec'], ['sbx', 'egress', 'all traffic'], ['egress', 'registry', 'allowed'], ['preview', 'sbx', 'HMR via gateway']]);
 
-// ===== 5. App data service =====
-const DATA = N('data', 'App data service', 'Concept', 'PostgREST over a schema per app, from a spec', {
-  about: 'Internal tools need stored data and login. Generated apps get both from the platform: PostgREST over a schema per app and environment, configured by our spec compiler.',
-  key: 'The LLM never writes SQL and generated code holds no database credentials. Access rules are compiled from the spec, not trusted.',
+// ===== 5. Data access =====
+const FORMS = N('forms', 'Functional app store', 'Path', 'Form submissions: PostgREST over a schema per app', {
+  about: 'Functional (input) apps store what users submit in Keystone Postgres: PostgREST over a schema per app and environment, configured by our spec compiler. A nightly Airflow export lands submissions in the app\'s lakehouse schema so data apps can analyse them.',
+  key: 'The LLM never writes DDL and generated code holds no database credentials. Access rules are compiled from the spec, not trusted.',
   facts: { 'Schemas / cluster': '~500', Environments: 'dev + prod', SLO: '99.9%' },
   tech: [['PostgREST (MIT), postgrest-js', '—'], ['CloudNativePG', 'Premium SSD v2 (AWS: EBS)'], ['Atlas Community', '—']],
-  docs: [D('Design §8 App data service', `${DESIGN}#8-app-data-service`), D('OpenAPI example', 'contracts/data-service.openapi.yaml'), D('ADR-0004', 'docs/adr/0004-shared-data-service.md'), D('ADR-0005', 'docs/adr/0005-spec-driven-migrations.md')],
+  docs: [D('Design §8 Functional apps', `${DESIGN}#functional-apps-the-app-data-service`), D('OpenAPI example', 'contracts/data-service.openapi.yaml'), D('ADR-0004', 'docs/adr/0004-shared-data-service.md'), D('ADR-0005', 'docs/adr/0005-spec-driven-migrations.md')],
   layout: { spec: [0, 0], compiler: [1, 0], atlas: [2, 0], client: [1, 1], postgrest: [2, 1], pg: [3, 1] },
 }, [
   N('spec', 'Entity spec', 'Contract', 'Entities, fields, classification, access', {
@@ -373,6 +374,75 @@ const DATA = N('data', 'App data service', 'Concept', 'PostgREST over a schema p
     sections: [{ h: 'Operations', list: ['Streaming replicas, WAL archive to Ceph (Barman), PITR', 'Per-app logical export for archive and eject', 'Quotas: Envoy rate limits + statement timeouts'] }] }),
 ], [['spec', 'compiler', 'validate'], ['compiler', 'atlas', 'desired schema'], ['atlas', 'pg', 'migration plan'], ['compiler', 'postgrest', 'config reload'],
     ['client', 'postgrest', 'REST + JWT'], ['postgrest', 'pg', 'SET ROLE + RLS']]);
+
+const READ = N('read', 'Data app read path', 'Path', 'Viewer → Cube → connector → data platform', {
+  about: 'A dashboard tile asks Cube for a certified metric. Cache or pre-aggregation hits return at once; misses run on the firm\'s platform with the viewer\'s own on-behalf-of token, so that platform\'s row and column policies decide what comes back.',
+  key: 'Queried in place, as the viewer. Keystone keeps no copy of finance data beyond caches, and the model never sees the rows.',
+  facts: { 'Views / day': '~15k', 'Queries / view': '~6', 'Cache hit': '~80%', 'p95 cached': '< 2 s' },
+  docs: [D('Design §8 Data app read path', `${DESIGN}#data-app-read-path`), D('ADR-0017', 'docs/adr/0017-data-connectivity-and-semantic-layer.md')],
+  layout: { runtime: [0, 0], cube: [1, 0], conn: [2, 0], lake: [3, 0], obo: [1, 1], copilot: [0, 1] },
+}, [
+  N('runtime', 'App runtime', 'Renderer', 'OpenUI Lang rendered on @corp/ui components', {
+    build: 'custom', about: 'The model wrote an OpenUI Lang view: which components, which metrics, which filters. Our renderer draws it with components we own and binds query results straight to them.',
+    key: 'No generated code runs in a data or functional app: nothing to sandbox, scan or sign for the UI.',
+    tech: [['OpenUI Lang + renderer (Thesys, open source)', '—'], ['@corp/ui (charts, tables, KPI cards, forms)', '—']], docs: [D('ADR-0016', 'docs/adr/0016-app-types-and-openui.md')] }),
+  N('copilot', 'Ask this dashboard', 'Copilot', 'CopilotKit + AG-UI, read-only, as the viewer', {
+    build: 'oss', about: 'An optional side panel in a published app. The copilot can only call read-only metric queries in the viewer\'s identity and pick registered components to show the answer.',
+    key: 'Answers come from the same certified metrics as the dashboard, so they can\'t disagree.', tech: [['CopilotKit, AG-UI (MIT)', '—']] }),
+  N('cube', 'Cube', 'Semantic layer', 'Certified metrics, cache, row security', {
+    build: 'oss', about: 'Every metric, dimension and join is defined once and certified by finance data stewards. Cache keys include the viewer\'s security context. Small groups on PII / HR measures are suppressed.',
+    sections: [{ h: 'Metric states', table: [['State', 'Usable in'], ['Draft', 'T0–T1 apps of its author'], ['Certified', 'Any tier; reviewed, tested, owned'], ['Deprecated', 'Existing apps, with a warning']] }],
+    tech: [['Cube core (Apache-2)', 'Cube Store on managed disks']] }),
+  N('obo', 'Token exchange', 'Identity', 'Viewer token → on-behalf-of platform token', {
+    build: 'oss', about: 'Keycloak exchanges the viewer\'s token for an Entra-backed token to Databricks, Snowflake or Fabric. Unity Catalog, Snowflake row access policies and Fabric security then apply unchanged.',
+    key: 'Where a platform can\'t do on-behalf-of, the app uses its own principal + Cube row security and is capped at T1.' }),
+  N('conn', 'Connector', 'Certified', 'Trino / ADBC driver + MCP tools', {
+    build: 'oss', about: 'Each certified connector = a driver, credentials in OpenBao, and an MCP server giving the agent read-only tools: list_metrics, describe_dataset, query_metric, preview_sql (T0–T1).',
+    sections: [{ h: 'Guards', list: ['Statement timeout and query tag = app id', 'Per-connector concurrency queue protects the warehouse', 'EXPLAIN cost cap on exploratory SQL'] }],
+    tech: [['Trino, ADBC / Arrow Flight SQL, SQLGlot', '—']] }),
+  N('lake', 'Firm data platforms', 'External', 'Databricks · Snowflake · Fabric', {
+    about: 'The firm\'s lakehouse and warehouses stay the system of record. Keystone connects to them; it never becomes a second data platform.',
+    tech: [['Delta Lake / Iceberg tables', 'Azure Databricks, Fabric, ADLS (AWS: Redshift, EMR, S3)']] }),
+], [['runtime', 'cube', 'metric query'], ['copilot', 'runtime', 'components'], ['cube', 'conn', 'SQL'], ['cube', 'obo', 'viewer token'], ['conn', 'lake', 'as the viewer']]);
+
+const PIPES = N('pipes', 'Pipelines', 'Path', 'Airflow orchestrates; compute runs on the platform', {
+  about: 'Heavy work (joins over billions of rows, roll-ups, reconciliations) runs as scheduled pipelines. The model writes a pipeline spec; our DAG factory compiles it for Airflow; the work runs on Databricks Jobs or Fabric Spark where the data already lives.',
+  key: 'Specs, not code: the model never writes a DAG, and a job can only write to its own app schema.',
+  facts: { 'Scheduled pipelines': '~600 daily', 'Run cost (assumed)': '~$2', 'Pipelines $ / yr': '~$0.44M', Success: '≥ 99%' },
+  tech: [['Apache Airflow, dbt Core', 'Metadata DB on CloudNativePG'], ['Databricks Jobs / Fabric Spark; Spark operator fallback', 'Azure Databricks (AWS: EMR)']],
+  docs: [D('Design §8 Pipelines', `${DESIGN}#pipelines-airflow-orchestrates-compute-runs-where-the-data-lives`), D('ADR-0018', 'docs/adr/0018-pipelines-airflow-spark.md')],
+  layout: { pspec: [0, 0], validate: [1, 0], factory: [2, 0], airflow: [3, 0], job: [3, 1], dq: [2, 1], out: [1, 1] },
+}, [
+  N('pspec', 'Pipeline spec', 'Contract', 'Sources, SQL / dbt, schedule, outputs, budget', { build: 'custom', about: 'Written by the agent through update_pipeline_spec. Transforms are SQL first; PySpark steps only from CoE-reviewed templates.' }),
+  N('validate', 'Validate + dry run', 'Gate', 'SQLGlot, allowlists, sample run', { build: 'oss', about: 'Only bound datasets as sources, only the app schema as output, budget and schedule within the tier\'s limits.' }),
+  N('factory', 'DAG factory', 'Compiler', 'Spec → Airflow DAG', { build: 'custom', key: 'Same pattern as the entity spec: the model writes specs, the platform writes the code that runs.' }),
+  N('airflow', 'Airflow', 'Orchestrator', 'In the stamp; runs as the app principal', { build: 'oss', about: 'One service principal per app, granted only the datasets the app binds. Scheduled runs at T2+ need approval.' }),
+  N('job', 'Job cluster', 'Compute', 'Databricks Jobs / Fabric Spark, policy-locked', { about: 'Cluster policies: no internet egress, approved libraries only, budget and timeout per run. Spark operator in the stamp only for sources with no compute of their own.' }),
+  N('dq', 'Quality gate', 'Gate', 'dbt tests + reconciliation to source', { build: 'oss', key: 'A failed run keeps the last good data on screen with a staleness banner and alerts the owner. Bad data is never published as fact.' }),
+  N('out', 'App lakehouse schema', 'Store', 'Delta / Iceberg, registered in Cube', { build: 'oss', about: 'Outputs land in a per-app schema in the firm\'s lakehouse, with lineage in OpenMetadata and metrics in Cube.' }),
+], [['pspec', 'validate'], ['validate', 'factory'], ['factory', 'airflow', 'DAG'], ['airflow', 'job', 'app principal'], ['job', 'dq'], ['dq', 'out', 'pass']]);
+
+const DATA = N('data', 'Data access', 'Concept', 'Warehouse data as the viewer; form data via RLS', {
+  about: 'Two data paths. Data apps read the firm\'s lakehouse and warehouses in place, through certified connectors and the Cube semantic layer, as the person looking. Functional apps capture new data in Keystone Postgres behind PostgREST and RLS. Heavy processing runs as Airflow pipelines on the data platform.',
+  key: 'Generated apps never hold credentials and never decide who sees what: warehouse policies (as the viewer) or compiled RLS do.',
+  facts: { 'Dashboard views / day': '~15k', 'Cache hit': '~80%', Pipelines: '~600 daily', 'Warehouse / yr': '~$0.48M' },
+  sections: [{ h: 'Two paths', table: [['', 'Data apps', 'Functional apps'], ['Data lives', 'Databricks, Snowflake, Fabric', 'Keystone Postgres'], ['Path', 'Cube → Trino / ADBC', 'PostgREST'], ['Access decided by', 'Platform policies, as the viewer', 'RLS compiled from the spec']] }],
+  tech: [['Cube, Trino, ADBC, OpenMetadata, Airflow', 'Azure Databricks, Fabric, ADLS (AWS: Redshift, EMR, S3)'], ['PostgREST, CloudNativePG, Atlas', 'Premium SSD v2 (AWS: EBS)']],
+  docs: [D('Design §8 Data access', `${DESIGN}#8-data-access`), D('ADR-0017 Connectors + semantic layer', 'docs/adr/0017-data-connectivity-and-semantic-layer.md'), D('ADR-0018 Pipelines', 'docs/adr/0018-pipelines-airflow-spark.md'), D('ADR-0004 App data service', 'docs/adr/0004-shared-data-service.md')],
+  layout: { read: [0, 0], catalog: [1, 0], numbers: [2, 0], pipes: [0, 1], forms: [2, 1] },
+}, [
+  READ,
+  N('catalog', 'Connector catalog', 'Catalog', 'Certified, owned by the data platform team', {
+    build: 'custom', about: 'Builders pick from the catalog; they can\'t add connectors. More than data sources: identity, compute, files, distribution, alerts and cost are connectors too.',
+    sections: [{ h: 'Kinds (v1)', table: [['Kind', 'v1'], ['Data platforms', 'Databricks, Snowflake, Fabric, SQL replicas'], ['Semantic layer', 'Cube (imports dbt / Databricks metrics)'], ['Catalog, lineage', 'OpenMetadata ← Unity Catalog / Purview'], ['Identity', 'On-behalf-of tokens; per-app principals'], ['Compute', 'Databricks Jobs, Fabric Spark'], ['Files', 'Excel / CSV, SharePoint'], ['Reference data', 'Fiscal calendar, FX, chart of accounts'], ['Distribution', 'PDF / Excel / PPT to email, Teams'], ['Alerts, actions', 'Thresholds, approvals, ServiceNow'], ['Cost', 'Query tags → showback']] }],
+    docs: [D('Design §8 Connector catalog', `${DESIGN}#connector-catalog`)] }),
+  N('numbers', 'Finance-grade numbers', 'Requirement', 'Lineage, reconciliation, freshness, SOX', {
+    key: 'Every number on screen traces to a certified metric, a query, a source and an as-of time.',
+    sections: [{ h: 'How', table: [['Need', 'How'], ['Explainable', 'Metric, query, lineage, as-of per tile'], ['Reconciles', 'Control totals vs source in pipelines'], ['Fresh', 'Declared target; stale banner'], ['Period close', 'Frozen snapshots at close'], ['FX, rounding', 'Certified in the semantic layer'], ['Exact exports', 'Raw values + formats in Excel'], ['SOX scope', 'Maker-checker, change records']] }],
+    docs: [D('Design §8 Finance-grade numbers', `${DESIGN}#finance-grade-numbers`)] }),
+  PIPES,
+  FORMS,
+], [['read', 'catalog', 'certified only'], ['pipes', 'read', 'new tables'], ['forms', 'pipes', 'nightly export']]);
 
 // ===== 6. Publish & lifecycle =====
 const PUBLISH = N('publish', 'Publish & lifecycle', 'Concept', 'Tiered, signed, instantly reversible', {
@@ -408,22 +478,24 @@ const PUBLISH = N('publish', 'Publish & lifecycle', 'Concept', 'Tiered, signed, 
 ], [['tiers', 'pipeline', 'gate set'], ['pipeline', 'host', 'signed vN'], ['host', 'lifecycle', 'usage · owners'], ['lifecycle', 'eject', 'engineer']]);
 
 // ===== 7. Trust & supply chain =====
-const TRUST = N('trust', 'Trust & supply chain', 'Concept', '16 attack vectors, each with a platform control', {
+const TRUST = N('trust', 'Trust & supply chain', 'Concept', '23 attack vectors, each with a platform control', {
   about: 'The user is trusted; the model is not. It can be steered by prompt injection, it invents package names and copies insecure patterns. Every control assumes generated code is hostile.',
   key: 'A wrong LLM output stays a quality problem and never becomes a security incident.',
   docs: [D('Design §9 Security', `${DESIGN}#9-security-containing-the-attack-vectors`), D('Threat model (STRIDE)', 'docs/threat-model.md')],
   layout: { boundaries: [0, 0], vectors: [1, 0], supply: [2, 0], gates: [3, 0], secrets: [1, 1], audit: [3, 1] },
 }, [
   N('boundaries', 'Trust boundaries', 'Model', 'Five zones; what may cross each', {
-    sections: [{ h: 'Zones', table: [['Zone', 'Crossing rule'], ['Corporate (users, platform, vault, audit)', 'SSO + MFA via Keycloak'], ['Model providers (external, enterprise agreement)', 'Prompts in (no secrets), tool calls out; routed by classification'], ['Untrusted (sandboxes)', 'Files in; egress to registry only'], ['Supply chain (registries)', 'Allowlisted, scanned, quarantined'], ['Publish (builder, host)', 'Source + lockfile in; signed artifact out']] }] }),
-  N('vectors', 'Attack vectors', 'Analysis', '16 vectors → controls', {
+    sections: [{ h: 'Zones', table: [['Zone', 'Crossing rule'], ['Corporate (users, platform, vault, audit)', 'SSO + MFA via Keycloak'], ['Model providers (external, enterprise agreement)', 'Prompts in (no secrets), tool calls out; routed by classification'], ['Untrusted (sandboxes)', 'Files in; egress to registry only'], ['Supply chain (registries)', 'Allowlisted, scanned, quarantined'], ['Publish (builder, host)', 'Source + lockfile in; signed artifact out'], ['Firm data platforms', 'Queries as the viewer; rows never to the model'], ['External clients (T4)', 'Entra External ID; per-client row security']] }] }),
+  N('vectors', 'Attack vectors', 'Analysis', '23 vectors → controls', {
     sections: [{ h: 'Vectors and controls', table: [['Vector', 'Key control'],
       ['Malicious package', 'Verdaccio only, allowlist, 14-day quarantine, --ignore-scripts'], ['Slopsquatting', 'add_dependency allowlist; semver only'],
       ['CDN script injection', 'Lint + CSP script-src \'self\''], ['Sandbox escape', 'Kata microVM, own kernel'], ['Exfiltration / SSRF', 'Cilium default-deny egress'],
       ['Prompt injection', 'No dangerous tools; no secrets in context'], ['Secrets leakage', 'OpenBao at runtime; gitleaks'], ['Vulnerable code', 'Semgrep gate; RLS; gateway login'],
       ['Preview hijack', 'Separate domain, 60 s tokens'], ['Tampered build', 'Clean rebuild, Chains signing'], ['LLM data governance', 'Enterprise agreement, private endpoints, classification routing'],
       ['Access control', 'Keycloak → Entra, RBAC per project'], ['Cost DoS', 'LiteLLM budgets, concurrency limits'], ['Non-repudiation', 'Audit log → SOC'],
-      ['Provider model changes', 'Pinned versions, eval gate, 5% canary'], ['Unpatched components', 'Argo CD + Renovate, Trivy, patch window']] }],
+      ['Provider model changes', 'Pinned versions, eval gate, 5% canary'], ['Unpatched components', 'Argo CD + Renovate, Trivy, patch window'],
+      ['Generated query abuse', 'Certified metrics only at T2+; SQLGlot, cost cap'], ['Confused deputy', 'Queries as the viewer (on-behalf-of)'], ['Injection through data', 'Model sees metadata, not rows'],
+      ['Export exfiltration', 'Row limits, Purview labels, watermark, DLP'], ['Inference from aggregates', 'Small-cell suppression'], ['Pipeline abuse', 'Compiled DAGs, app schema only, budgets'], ['Cross-client leakage (T4)', 'Per-client security context, tests']] }],
     docs: [D('Attack vectors table', `${DESIGN}#attack-vectors-and-controls`)] }),
   N('supply', 'Supply chain', 'Pipeline', 'Packages and images, vetted on ingest', {
     build: 'oss', key: 'The registry covers typosquats, slopsquatting and compromised releases; it is paired with network deny and build gates for what it can\'t cover.',
@@ -449,7 +521,7 @@ const TRUST = N('trust', 'Trust & supply chain', 'Concept', '16 attack vectors, 
 // ===== 8. Cost, ops & rollout =====
 const OPS = N('ops', 'Cost, ops & rollout', 'Concept', 'Token economics, SLOs, stamps, phases, team', {
   about: 'Open source for everything we run, managed APIs for the model. This plane holds the numbers behind that and the plan to roll it out.',
-  key: 'Year 1 costs ~$0.17M of tokens (~$6.90 per daily-active builder per month) instead of a ~$0.95M GPU floor. Templates keep 10× scale affordable.',
+  key: 'Year 1: ~$0.08M of LLM tokens and ~$0.48M of warehouse compute. The warehouse is the bigger bill, so Cube caching and pipeline budgets are the main levers.',
   sections: [{ h: 'The trade-off', table: [['We gain', 'We pay'], ['No GPU fleet, no ML-infra team', 'A processor sees prompts and code (enterprise agreement)'], ['Frontier model quality', 'Provider outages, rate limits, deprecations'], ['Pay per use', 'Cost scales with usage: budgets needed'], ['Portability through LiteLLM', '+2 engineers for stateful systems']] }],
   docs: [D('Design §0 Summary', `${DESIGN}#0-summary`), D('ADR-0011 Open source first', 'docs/adr/0011-open-source-first-stack.md'), D('ADR-0015 Managed LLM APIs', 'docs/adr/0015-managed-llm-apis.md')],
   layout: { stamps: [0, 0], slo: [1, 0], levers: [2, 0], cost: [3, 0], rollout: [0, 1], team: [1, 1], risks: [2, 1] },
@@ -463,10 +535,10 @@ const OPS = N('ops', 'Cost, ops & rollout', 'Concept', 'Token economics, SLOs, s
     tech: [['OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse', '—']], docs: [D('Design §12', `${DESIGN}#12-observability-and-slos`)] }),
   N('levers', 'Cost levers', 'Strategy', 'Eleven levers, ranked by dollars saved', {
     sections: [{ h: 'Top levers', steps: ['Template-first + generators (rungs 1–2)', 'Diff edits, never full rewrites (edits ≈ 80% of turns)', 'Provider prompt caching (~$92k/yr in year 1)', 'Context selection: summaries, not full files', 'Router model for everything that isn\'t code', 'Batch APIs for evals, context cards, embeddings', 'No-model paths: visual edits, undo, renames', 'Deterministic fixes before the model'] }] }),
-  N('cost', 'LLM cost model', 'Numbers', '~$0.17M/yr year 1; templates 2.6× cheaper', {
-    facts: { 'Year 1, templates': '$0.17M', 'Year 1, no templates': '$0.43M', '10×, templates': '$1.7M', '10×, no templates': '$4.3M', 'Per DAU builder': '~$6.90 / month', 'Prompt caching saves': '~$92k / yr' },
-    key: 'Templates are the biggest lever: 2.6× cheaper at any scale. Edits are 90% of turns and ~80% of spend.',
-    sections: [{ h: 'Assumptions', list: ['~16k turns/day, 4M a year', 'Coder $2 / $10 per 1M input / output tokens; router $0.10 / $0.50', 'Cached input at 5% of the input price', 'Replace with contract prices; every number is a script parameter'] },
+  N('cost', 'Cost model', 'Numbers', 'LLM ~$0.08M + warehouse ~$0.48M in year 1', {
+    facts: { 'LLM, year 1': '$0.08M', 'Warehouse, year 1': '$0.48M', 'LLM, 10×': '$0.8M', 'Warehouse, 10×': '$4.8M', 'OpenUI vs Next.js turn': '2.7× cheaper', 'Cube cache saves': '~$0.18M / yr' },
+    key: 'Warehouse compute is ~6× the LLM bill. For the custom variant, templates are still 2.6× cheaper (~$0.17M vs ~$0.43M).',
+    sections: [{ h: 'Assumptions', list: ['~16k turns/day, 4M a year', 'Coder $2 / $10 per 1M input / output tokens; router $0.10 / $0.50', 'Cached input at 5% of the input price', '15k dashboard views/day, 6 queries each, 80% cache hit, $0.01 per uncached query', '600 daily pipelines at ~$2 a run', 'Replace with contract prices and pilot metering; every number is a script parameter'] },
       { h: 'Road not taken', text: 'Self-hosting open-weight models: ~$0.95M/yr GPU floor in year 1 plus an ML-infra team (ADR-0012, superseded).' }],
     docs: [D('cost-model/cost_model.py', 'cost-model/cost_model.py'), D('Design §10 Annual cost', `${DESIGN}#annual-cost`)] }),
   N('rollout', 'Rollout phases', 'Plan', 'Gated on exit criteria, not dates', {
@@ -474,32 +546,32 @@ const OPS = N('ops', 'Cost, ops & rollout', 'Concept', 'Token economics, SLOs, s
     docs: [D('Design §13', `${DESIGN}#13-rollout-team-and-phasing`)],
     layout: { spike: [0, 0], pilot: [1, 0], expand: [2, 0], firm: [3, 0], later: [3, 1] },
   }, [
-    N('spike', 'Spike', '~4 weeks', 'De-risk before users', { sections: [{ h: 'Answers', list: ['Kata + Cilium egress lockdown', 'PostgREST + RLS under a pen test', 'Model bake-off on the eval suite across providers', 'Provider quota and Foundry ↔ Bedrock failover'] }] }),
-    N('pilot', 'Pilot', '~3 months', '1 BU, ~200 builders, T0–T1', { about: '5 templates.', sections: [{ h: 'Exit', list: ['≥ 85% generation success', 'Cost per app within the model', 'Zero gate escapes'] }] }),
+    N('spike', 'Spike', '~4 weeks', 'De-risk before users', { sections: [{ h: 'Answers', list: ['On-behalf-of identity to Databricks + Snowflake', 'Cube on the lakehouse at dashboard load', 'OpenUI catalog renders 10 real finance dashboards', 'Kata + Cilium egress lockdown', 'PostgREST + RLS under a pen test', 'Model bake-off on the eval suite across providers', 'Provider quota and Foundry ↔ Bedrock failover'] }] }),
+    N('pilot', 'Pilot', '~3 months', '1 finance team, ~200 builders, T0–T1', { about: '5 dashboard + 3 form templates; finance data stewards named.', sections: [{ h: 'Exit', list: ['≥ 85% generation success', 'Cost per app within the model', 'Zero gate escapes'] }] }),
     N('expand', 'Expand', '~3 months', '3–4 BUs, T2, owner lifecycle', { about: '10 templates.', sections: [{ h: 'Exit', list: ['≥ 90% success', 'SLOs met for 4 weeks', 'Lifecycle exercised'] }] }),
     N('firm', 'Firm-wide', 'Phase 3', 'One stamp, T3 with security sign-off', { about: 'Template harvesting runs continuously.' }),
-    N('later', 'Later', 'Roadmap', 'EU/APAC stamps, connectors, functions', { about: 'Multiplayer editing and two-way sync only if demand proves it.' }),
+    N('later', 'Later', 'Roadmap', 'T4 for clients, EU/APAC stamps, ERP write-back', { about: 'Multiplayer editing and two-way sync only if demand proves it.' }),
   ], [['spike', 'pilot'], ['pilot', 'expand', '≥85% success'], ['expand', 'firm', '≥90%, SLOs'], ['firm', 'later']]),
-  N('team', 'Team ~10 + CoE', 'People', 'Includes +2 for running the OSS stack', {
-    sections: [{ h: 'Roles', table: [['Role', 'Count', 'Owns'], ['Platform / backend', '2', 'BFF, workflows, spec compiler, tools'], ['Sandbox / Kubernetes', '2', 'agent-sandbox, Kata, Cilium, Envoy, GitOps'], ['Data platform / SRE', '2', 'Postgres, Ceph, OpenBao, Keycloak, DR'], ['AI / eval', '1', 'Prompts, routing, promptfoo, Langfuse'], ['Security', '1', 'Threat model, gates, registry, OPA'], ['Product design', '1', 'Builder UX'], ['CoE curators', '2', 'Templates, failure triage']] }] }),
-  N('risks', 'Top risks', 'Risks', 'Providers, spend, data protection, ops load', {
-    sections: [{ h: 'Risk → mitigation', table: [['Risk', 'Mitigation'], ['Model or provider changes', 'Pinned versions, eval gate, canary, swappable'], ['Provider quota / outage', 'Reserved quota; Foundry ↔ Bedrock failover'], ['Token spend above model', 'BU budgets, cost alerts, harvest templates'], ['Data-protection sign-off', 'Enterprise agreements, private endpoints, DPIA before T2'], ['Stateful ops burden', 'Mature operators, GitOps, quarterly restore tests'], ['agent-sandbox maturity', 'Thin interface; E2B fallback'], ['RLS / compiler bug', 'Generated policies, property tests, pen test'], ['Licences (AGPL, GPL)', 'Unmodified use; permissive swaps']] }],
+  N('team', 'Team ~12 + CoE', 'People', '+2 analytics engineers; finance owns metrics', {
+    sections: [{ h: 'Roles', table: [['Role', 'Count', 'Owns'], ['Platform / backend', '2', 'BFF, workflows, spec compiler, tools'], ['Sandbox / Kubernetes', '2', 'agent-sandbox, Kata, Cilium, Envoy, GitOps'], ['Data platform / SRE', '2', 'Postgres, Ceph, OpenBao, Keycloak, DR'], ['AI / eval', '1', 'Prompts, routing, promptfoo, Langfuse'], ['Security', '1', 'Threat model, gates, registry, OPA'], ['Product design', '1', 'Builder UX'], ['Data apps / analytics eng.', '2', 'Connectors, Cube, DAG factory, @corp/ui'], ['CoE curators', '2', 'Templates, failure triage'], ['Finance data stewards', 'part-time', 'Certify metrics, reconciliation']] }] }),
+  N('risks', 'Top risks', 'Risks', 'Wrong numbers, warehouse cost, providers, ops', {
+    sections: [{ h: 'Risk → mitigation', table: [['Risk', 'Mitigation'], ['A wrong number reaches a finance head', 'Certified metrics at T2+, lineage, reconciliation, golden evals'], ['Warehouse cost above plan', 'Cube cache, pipeline budgets, showback'], ['No on-behalf-of on a platform', 'App principal + row security, capped at T1'], ['Upstream schema drift', 'OpenMetadata change alerts, contract tests'], ['Overlap with Power BI', 'Position for input + analysis apps; guidance'], ['Model or provider changes', 'Pinned versions, eval gate, canary, swappable'], ['Provider quota / outage', 'Reserved quota; Foundry ↔ Bedrock failover'], ['Token spend above model', 'BU budgets, cost alerts, harvest templates'], ['Data-protection sign-off', 'Enterprise agreements, private endpoints, DPIA before T2'], ['Stateful ops burden', 'Mature operators, GitOps, quarterly restore tests'], ['agent-sandbox maturity', 'Thin interface; E2B fallback'], ['RLS / compiler bug', 'Generated policies, property tests, pen test'], ['Licences (AGPL, GPL)', 'Unmodified use; permissive swaps']] }],
     docs: [D('Design §14', `${DESIGN}#14-risks-and-open-questions`)] }),
 ], [['levers', 'cost', 'fewer tokens']]);
 
 // ===== Root =====
 const ROOT = N('keystone', 'Keystone', 'System', 'Internal AI app builder for the firm', {
-  about: 'Staff describe an internal tool in chat. Keystone generates a React app, previews it live, and publishes it behind SSO through governed tiers. Open source for everything we run; models consumed as managed APIs behind our own LiteLLM gateway.',
+  about: 'Staff describe what they need in chat. Keystone builds data apps (dashboards, trends on the firm\'s lakehouse) and functional apps (forms) as OpenUI views on components we own, previews them on real data, and publishes them behind SSO through governed tiers. A Next.js variant covers the rest. Open source for everything we run; models consumed as managed APIs behind our own LiteLLM gateway.',
   key: 'The platform guarantees what the LLM can\'t be trusted to get right.',
   facts: { Builders: '~20k', 'Daily active': '~2k', 'Peak sessions': '~200', 'Published apps': '~5k', 'AI turns / day': '~16k', Headroom: '10×' },
   sections: [
-    { h: 'Guaranteed by the platform, not by generated code', table: [['Concern', 'Guarantee'], ['Login', 'Envoy Gateway OIDC (Keycloak → Entra ID)'], ['Data access', 'PostgREST + RLS compiled from the spec'], ['Schema changes', 'Spec compiler + Atlas; LLM never writes SQL'], ['Secrets', 'OpenBao at runtime; never in code or prompts'], ['Dependencies', 'Allowlisted Verdaccio only'], ['Untrusted code', 'Kata microVM, registry-only egress'], ['Model data handling', 'Managed APIs routed by classification; Confidential never to OpenRouter']] },
-    { h: 'Design principles', steps: ['The model is untrusted, and so is the builder\'s judgment about code.', 'The cheapest token is the one never generated.', 'Templates do four jobs: cost, quality, resilience, model hedge.', 'Open source for what we run, managed APIs for what we can\'t; build only the product.', 'Measured gates, not dates.'] }],
+    { h: 'Guaranteed by the platform, not by generated code', table: [['Concern', 'Guarantee'], ['Login', 'Envoy Gateway OIDC (Keycloak → Entra ID)'], ['Warehouse data', 'Certified metrics via Cube, queried as the viewer'], ['Form data', 'PostgREST + RLS compiled from the spec'], ['What the model writes', 'Views, specs, metric queries: not code'], ['Schema changes', 'Spec compiler + Atlas; LLM never writes DDL'], ['Secrets', 'OpenBao at runtime; never in code or prompts'], ['Dependencies', 'Allowlisted Verdaccio only'], ['Untrusted code', 'Kata microVM, registry-only egress'], ['Model data handling', 'Managed APIs routed by classification; Confidential never to OpenRouter']] },
+    { h: 'Design principles', steps: ['The model is untrusted, and so is the builder\'s judgment about code.', 'The cheapest token is the one never generated.', 'Templates do four jobs: cost, quality, resilience, model hedge.', 'Open source for what we run, managed APIs for what we can\'t; build only the product.', 'Measured gates, not dates.', 'Specs, not code; metrics, not SQL.', 'Query data where it lives, as the person looking.'] }],
   docs: [D('README', 'README.md'), D('Full design', DESIGN), D('ADR index', 'docs/adr/README.md')],
   layout: { people: [0, 0], platform: [1, 0], ai: [2, 0], sandbox: [3, 0], ops: [0, 1], data: [1, 1], publish: [2, 1], trust: [3, 1] },
 }, [PEOPLE, PLATFORM, AI, SANDBOX, OPS, DATA, PUBLISH, TRUST], [
   ['people', 'platform', 'prompt · SSO'], ['platform', 'ai', 'no secrets'], ['ai', 'sandbox', 'tool calls'],
-  ['platform', 'data', 'spec → schema'], ['platform', 'publish', 'publish vN'], ['publish', 'data', 'migrate prod'],
+  ['platform', 'data', 'views · specs'], ['platform', 'publish', 'publish vN'], ['publish', 'data', 'migrate prod'],
   ['sandbox', 'trust', 'registry-only egress'], ['publish', 'trust', 'gates · signing'],
 ]);
 
