@@ -425,7 +425,7 @@ flowchart TB
 
 **The model reasons over metadata, not rows.** Data tools give it metric and dataset descriptions, column types, owners and PII tags (from Cube and OpenMetadata) and at most a few sample rows where the classification allows. Query results flow straight from Cube to the renderer; the model chooses *which* metric and chart, never the values.
 
-Data tools: `list_metrics`, `describe_dataset`, `query_metric` (Cube query, row-limited), `preview_sql` (T0-T1 only: SQLGlot-validated, SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap), `update_pipeline_spec`, `write_view`. Served by the connector MCP servers through the worker, never directly by the model.
+Data tools: `list_metrics`, `describe_dataset`, `query_metric` (Cube query, row-limited), `preview_sql` (T0-T1 only: SQLGlot-validated, SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap), `update_pipeline_spec` (validated against [contracts/pipeline-spec.schema.json](../contracts/pipeline-spec.schema.json)), `write_view`. Data tools return metadata, shapes and errors to the model; rows go only to the preview. Served by the connector MCP servers through the worker, never directly by the model.
 
 Edit protocol for the custom variant (tool calling, OpenAI-compatible): `write_file`, `edit_file` (search/replace), `delete_file`, `add_dependency` (allowlist-checked), `update_entity_spec` (data model changes go through the spec, never SQL), `run_check`. Definitions in [contracts/agent-tools.json](../contracts/agent-tools.json). Every argument is validated server-side.
 

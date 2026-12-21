@@ -312,6 +312,7 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [contracts/entity-spec.schema.json](contracts/entity-spec.schema.json) | App data model (JSON Schema). Compiled into the Postgres schema, column grants, RLS policies, PostgREST config and Atlas desired state; drives the generators |
 | [contracts/data-service.openapi.yaml](contracts/data-service.openapi.yaml) | PostgREST data API for the example app, including how a request is authorized end to end |
 | [contracts/agent-tools.json](contracts/agent-tools.json) | The 12 tools the model can call (views, metrics, datasets, pipeline spec, and file edits for the custom variant), with server-side validation rules |
+| [contracts/pipeline-spec.schema.json](contracts/pipeline-spec.schema.json) | What the model may write for a pipeline: bound sources, SELECT or template transforms, checks, capped schedule and budget; output schema is server-derived |
 | [contracts/sandbox.ts](contracts/sandbox.ts) | Thin sandbox interface over agent-sandbox + Kata (E2B fallback) |
 | [contracts/template.schema.json](contracts/template.schema.json) | Template manifest (`template.json`) that drives matching, parameters and generators |
 | [cost-model/cost_model.py](cost-model/cost_model.py) | Runnable model: scale → tokens per rung → $/year, with the value of templates and prompt caching; self-checking |

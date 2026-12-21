@@ -205,7 +205,7 @@
       "type": "function",
       "function": {
         "name": "describe_dataset",
-        "description": "Describe a bound dataset from OpenMetadata: columns, types, PII tags, owner, freshness. Sample rows only if the classification allows.",
+        "description": "Describe a bound dataset from OpenMetadata: columns, types, PII tags, owner, freshness. Metadata only: sample rows go to the builder's preview, never back to the model.",
         "parameters": {
           "type": "object",
           "required": [
@@ -215,11 +215,6 @@
           "properties": {
             "dataset": {
               "type": "string"
-            },
-            "sampleRows": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 5
             }
           }
         }
@@ -240,7 +235,9 @@
             "measures": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+                "description": "Cube member (cube.member); checked server-side against the project's bound metrics"
               },
               "minItems": 1,
               "maxItems": 10
@@ -248,21 +245,95 @@
             "dimensions": {
               "type": "array",
               "items": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+                "description": "Cube member (cube.member); checked server-side against the project's bound metrics"
               },
               "maxItems": 5
             },
             "filters": {
               "type": "array",
+              "maxItems": 10,
               "items": {
-                "type": "object"
+                "type": "object",
+                "required": [
+                  "member",
+                  "operator"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "member": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+                    "description": "Cube member (cube.member); checked server-side against the project's bound metrics"
+                  },
+                  "operator": {
+                    "enum": [
+                      "equals",
+                      "notEquals",
+                      "in",
+                      "notIn",
+                      "gt",
+                      "gte",
+                      "lt",
+                      "lte",
+                      "inDateRange",
+                      "set",
+                      "notSet"
+                    ]
+                  },
+                  "values": {
+                    "type": "array",
+                    "maxItems": 50,
+                    "items": {
+                      "type": [
+                        "string",
+                        "number"
+                      ],
+                      "maxLength": 200
+                    }
+                  }
+                }
               }
             },
             "timeDimension": {
-              "type": "object"
+              "type": "object",
+              "required": [
+                "dimension"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "dimension": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+                  "description": "Cube member (cube.member); checked server-side against the project's bound metrics"
+                },
+                "granularity": {
+                  "enum": [
+                    "day",
+                    "week",
+                    "month",
+                    "quarter",
+                    "year",
+                    "fiscal_month",
+                    "fiscal_quarter",
+                    "fiscal_year"
+                  ]
+                },
+                "dateRange": {
+                  "type": "array",
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "items": {
+                    "type": "string",
+                    "format": "date"
+                  }
+                }
+              }
             },
             "limit": {
               "type": "integer",
+              "minimum": 1,
               "maximum": 5000
             }
           }
@@ -273,7 +344,7 @@
       "type": "function",
       "function": {
         "name": "preview_sql",
-        "description": "T0-T1 only. Validate (SQLGlot: SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap) and run an exploratory query. Never a publishing path: promote to a metric for T2+.",
+        "description": "T0-T1 only. Parsed with SQLGlot in the connector's dialect; rejected unless it round-trips cleanly as a single SELECT over allowlisted tables with a LIMIT, no table-valued or external-access functions, under the EXPLAIN cost cap. Rows go to the preview; the model gets column names, types, row count and errors only. Never a publishing path: promote to a metric for T2+.",
         "parameters": {
           "type": "object",
           "required": [
@@ -283,7 +354,8 @@
           "additionalProperties": false,
           "properties": {
             "connector": {
-              "type": "string"
+              "type": "string",
+              "description": "One of the project's bound connector IDs (server-side enum per project)"
             },
             "sql": {
               "type": "string",
@@ -297,7 +369,7 @@
       "type": "function",
       "function": {
         "name": "update_pipeline_spec",
-        "description": "Create or change the app's pipeline spec (sources, SQL / dbt transforms, schedule, outputs, budget). The DAG factory compiles it; outputs can only target the app's lakehouse schema.",
+        "description": "Create or change the app's pipeline spec, validated server-side against contracts/pipeline-spec.schema.json before the DAG factory runs. Sources must be bound datasets; the output schema is derived by the server from the app, never supplied by the model; schedule and budget are capped per tier.",
         "parameters": {
           "type": "object",
           "required": [
@@ -306,7 +378,7 @@
           "additionalProperties": false,
           "properties": {
             "spec": {
-              "type": "object"
+              "$ref": "pipeline-spec.schema.json"
             },
             "reason": {
               "type": "string",

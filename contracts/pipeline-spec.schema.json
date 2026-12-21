@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "pipeline-spec.schema.json",
+  "title": "Keystone pipeline spec (design.md \u00a78, ADR-0018)",
+  "description": "Written by the model via update_pipeline_spec; compiled to an Airflow DAG by the DAG factory. The output schema, service principal and cluster policy are derived server-side and are not part of the spec.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sources",
+    "transforms",
+    "schedule",
+    "outputs",
+    "budgetUsd"
+  ],
+  "properties": {
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "string",
+        "description": "A dataset ID bound to this project (server-checked)"
+      }
+    },
+    "transforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "sql"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "sql": {
+                "type": "string",
+                "maxLength": 20000,
+                "description": "Single SELECT, SQLGlot-validated; may reference sources and earlier transforms only"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "template"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              },
+              "template": {
+                "type": "string",
+                "description": "ID of a CoE-reviewed transform template (dbt model or PySpark step)"
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "number",
+                    "boolean"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "checks": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "target"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "not_null",
+              "unique",
+              "row_count_vs_source",
+              "control_total_vs_source",
+              "accepted_values"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "args": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "schedule": {
+      "enum": [
+        "manual",
+        "daily",
+        "weekly",
+        "monthly",
+        "hourly"
+      ],
+      "description": "hourly requires approval at any tier; anything but manual requires approval at T2+"
+    },
+    "outputs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "table",
+          "from"
+        ],
+        "properties": {
+          "table": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "description": "Table name only; the server places it in the app's own lakehouse schema"
+          },
+          "from": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "overwrite",
+              "append",
+              "merge"
+            ]
+          }
+        }
+      }
+    },
+    "budgetUsd": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 500,
+      "description": "Per run; further capped by tier policy (OPA)"
+    }
+  }
+}
