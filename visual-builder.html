@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keystone — visual builder (prototype)</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --line: #e4e7ec; --line-2: #eef0f3;
+    --ink: #191919; --ink-2: #555b66; --ink-3: #8a909a;
+    --accent: #2563eb; --accent-soft: #e8efff;
+    --surface-1: #ffffff; --grid: #eceef1;
+    --series-1: #257de0; --series-2: #f47230;
+    --div-pos: #257de0; --div-neg: #ec4647; --div-mid: #efefef;
+    --good: #0aac23; --warning: #fbb315; --critical: #dc3c3d;
+    --radius: 10px;
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink); font-size: 13px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); height: 100vh; overflow: hidden; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* ---------- top bar ---------- */
+  header { height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 14px;
+    background: var(--panel); border-bottom: 1px solid var(--line); }
+  .logo { font-weight: 700; letter-spacing: -.01em; }
+  .logo span { color: var(--ink-3); font-weight: 500; margin-left: 6px; font-size: 12px; }
+  header select { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: #fff; font-weight: 600; }
+  .badge { font-size: 11px; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); background: #fff; white-space: nowrap; }
+  .badge.type { background: var(--accent-soft); border-color: #c9d8ff; color: #1d4ed8; }
+  .badge.cls { background: #fff6e5; border-color: #f6dfae; color: #8a5a00; }
+  .spacer { flex: 1; }
+  .saved { color: var(--ink-3); font-size: 12px; }
+  .btn { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 12px; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  .btn:focus-visible, .tab:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* ---------- layout ---------- */
+  main { display: grid; grid-template-columns: 300px 1fr 300px; height: calc(100vh - 52px - 28px); }
+  footer { height: 28px; display: flex; align-items: center; gap: 16px; padding: 0 14px; font-size: 11.5px;
+    color: var(--ink-2); background: var(--panel); border-top: 1px solid var(--line); }
+  footer b { color: var(--ink); font-weight: 600; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--good); display: inline-block; margin-right: 6px; }
+
+  /* ---------- chat ---------- */
+  .chat { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .chat h3, .side h3 { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-3); font-weight: 600; }
+  .chat-head { padding: 12px 14px; border-bottom: 1px solid var(--line-2); display: flex; justify-content: space-between; align-items: center; }
+  .msgs { flex: 1; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { line-height: 1.45; }
+  .msg.user { align-self: flex-end; background: var(--accent-soft); border-radius: 12px 12px 2px 12px; padding: 8px 10px; max-width: 92%; }
+  .msg.agent { color: var(--ink); }
+  .msg .who { font-size: 11px; color: var(--ink-3); margin-bottom: 3px; }
+  .steps { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+  .steps li { font-size: 12px; color: var(--ink-2); position: relative; padding-left: 16px; }
+  .steps li::before { content: "✓"; color: var(--good); font-weight: 700; position: absolute; left: 0; }
+  .steps li.run::before { content: "●"; color: var(--accent); animation: pulse 1s infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+  .steps code { font-size: 11px; background: var(--line-2); padding: 0 4px; border-radius: 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 14px 8px; }
+  .chip { border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 4px 10px; font-size: 12px; color: var(--ink-2); }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+  .composer { border-top: 1px solid var(--line-2); padding: 10px 14px; display: flex; gap: 8px; }
+  .composer textarea { flex: 1; resize: none; height: 54px; border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .note { font-size: 11px; color: var(--ink-3); padding: 0 14px 10px; }
+
+  /* ---------- canvas ---------- */
+  .canvas { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .tabs { display: flex; gap: 2px; padding: 8px 14px 0; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .tab { border: 0; background: transparent; padding: 8px 12px; border-radius: 8px 8px 0 0; color: var(--ink-2); font-weight: 500; }
+  .tab[aria-selected="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 -1px 0 var(--line), 1px 0 0 var(--line), -1px 0 0 var(--line); }
+  .tab .hint { font-size: 10.5px; color: var(--ink-3); margin-left: 4px; }
+  .stage { flex: 1; overflow: auto; padding: 18px; }
+  .app { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; max-width: 1040px; margin: 0 auto; }
+  .app-title { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .app-title h1 { font-size: 20px; margin: 0; letter-spacing: -.01em; }
+  .asof { font-size: 12px; color: var(--ink-2); }
+  .filters { display: flex; gap: 6px; margin: 10px 0 14px; align-items: center; }
+  .filters .lbl { font-size: 12px; color: var(--ink-2); margin-right: 4px; }
+  .seg { border: 1px solid var(--line); background: #fff; padding: 5px 10px; border-radius: 999px; font-size: 12px; }
+  .seg[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+  .tile { position: relative; border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; background: var(--surface-1); min-width: 0; }
+  .tile.w2 { grid-column: span 2; } .tile.w3 { grid-column: span 3; } .tile.w4 { grid-column: span 4; } .tile.w6 { grid-column: span 6; }
+  .tile-h { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .tile-h h4 { margin: 0; font-size: 13px; font-weight: 600; }
+  .info { border: 0; background: none; color: var(--ink-3); font-size: 13px; padding: 0 2px; }
+  .info:hover { color: var(--accent); }
+  .lineage { position: absolute; right: 10px; top: 34px; z-index: 5; width: 290px; background: #fff; border: 1px solid var(--line);
+    border-radius: 10px; box-shadow: 0 8px 24px rgba(16,24,40,.12); padding: 10px 12px; font-size: 12px; }
+  .lineage dl { display: grid; grid-template-columns: 84px 1fr; gap: 4px 8px; margin: 0; }
+  .lineage dt { color: var(--ink-3); } .lineage dd { margin: 0; }
+  .kpi-v { font-size: 26px; font-weight: 650; letter-spacing: -.02em; }
+  .kpi-d { font-size: 12px; color: var(--ink-2); margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+  .status { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--ink); }
+  .status i { font-style: normal; width: 16px; height: 16px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; font-size: 10px; }
+  .status.good i { background: var(--good); } .status.bad i { background: var(--critical); }
+  svg text { font-size: 11px; fill: var(--ink-2); }
+  svg .lab { fill: var(--ink); font-weight: 600; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); margin-bottom: 4px; }
+  .legend span::before { content: ""; display: inline-block; width: 14px; height: 2px; vertical-align: middle; margin-right: 6px; background: var(--c); }
+  table.t { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.t th { text-align: left; font-weight: 600; color: var(--ink-2); border-bottom: 1px solid var(--line); padding: 6px 8px; font-size: 11.5px; }
+  table.t td { padding: 6px 8px; border-bottom: 1px solid var(--line-2); }
+  table.t .r { text-align: right; }
+  #tip { position: fixed; pointer-events: none; z-index: 50; background: #191919; color: #fff; font-size: 12px; padding: 6px 8px;
+    border-radius: 6px; display: none; white-space: nowrap; line-height: 1.4; }
+
+  /* visual edit mode */
+  body.edit .tile { cursor: pointer; }
+  body.edit .tile:hover { outline: 2px dashed #9db8f5; outline-offset: 2px; }
+  body.edit .tile.sel { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .tool { position: absolute; top: -13px; right: 10px; display: none; gap: 2px; background: var(--accent); border-radius: 6px; padding: 2px; z-index: 4; }
+  body.edit .tile.sel .tool { display: flex; }
+  .tool button { border: 0; background: transparent; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 4px; }
+  .tool button:hover { background: rgba(255,255,255,.2); }
+  .tag { position: absolute; top: -10px; left: 10px; display: none; font-size: 10px; background: var(--accent); color: #fff; padding: 1px 6px; border-radius: 4px; }
+  body.edit .tile.sel .tag, body.edit .tile:hover .tag { display: block; }
+
+  /* code view */
+  pre.code { background: #0f172a; color: #e2e8f0; border-radius: 12px; padding: 16px 18px; font: 12.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+    max-width: 1040px; margin: 0 auto; overflow: auto; white-space: pre; }
+  pre.code .k { color: #93c5fd; } pre.code .s { color: #fcd34d; } pre.code .c { color: #64748b; }
+  .codenote { max-width: 1040px; margin: 0 auto 10px; font-size: 12px; color: var(--ink-2); }
+
+  /* form app */
+  .form { max-width: 620px; display: grid; gap: 14px; }
+  .field label { display: block; font-weight: 600; font-size: 12.5px; margin-bottom: 4px; }
+  .field .req { color: var(--critical); margin-left: 2px; }
+  .field input, .field select, .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; }
+  .field .help { font-size: 11.5px; color: var(--ink-3); margin-top: 3px; }
+  .field .cl { font-size: 10px; margin-left: 6px; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--ink-2); font-weight: 500; }
+  .field .cl.pii { background: #fdecec; border-color: #f5c2c2; color: #a11d1e; }
+  .approval { border: 1px dashed var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12.5px; color: var(--ink-2); }
+  .form .tile { padding: 10px 12px; }
+
+  /* ---------- right side ---------- */
+  .side { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .side .tabs { background: var(--panel); padding: 8px 10px 0; }
+  .side .body { flex: 1; overflow: auto; padding: 12px 14px; display: grid; gap: 14px; align-content: start; }
+  .prop label { display: block; font-size: 11.5px; color: var(--ink-2); margin-bottom: 4px; }
+  .prop input[type=text], .prop select { width: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: #fff; }
+  .checks { display: grid; gap: 4px; }
+  .checks label { display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--ink); }
+  .pill { font-size: 10px; padding: 1px 6px; border-radius: 999px; margin-left: auto; }
+  .pill.ok { background: #e7f7ea; color: #0b6b1a; } .pill.draft { background: #fff4d6; color: #7a5300; }
+  .warn { font-size: 12px; background: #fff7e6; border: 1px solid #f6dfae; color: #6b4700; border-radius: 8px; padding: 8px 10px; }
+  .warn.red { background: #fdecec; border-color: #f5c2c2; color: #8a1617; }
+  .empty { color: var(--ink-3); font-size: 12.5px; line-height: 1.5; }
+  .palette { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .palette button { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 10px 8px; text-align: left; font-size: 12px; }
+  .palette button:hover { border-color: var(--accent); }
+  .palette b { display: block; font-size: 16px; margin-bottom: 2px; }
+  .kv { display: grid; grid-template-columns: 90px 1fr; gap: 6px 8px; font-size: 12px; }
+  .kv dt { color: var(--ink-3); } .kv dd { margin: 0; }
+  .src { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 4px; font-size: 12px; }
+  .src b { font-size: 12.5px; }
+  .muted { color: var(--ink-3); }
+  #pub { position: absolute; right: 14px; top: 56px; width: 330px; background: #fff; border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(16,24,40,.16); padding: 14px; z-index: 40; display: none; font-size: 12.5px; }
+  #pub ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; color: var(--ink-2); }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">Keystone<span>builder</span></div>
+  <select id="appSel" aria-label="Project">
+    <option value="data">Regional revenue vs plan</option>
+    <option value="form">Expense claim intake</option>
+  </select>
+  <span class="badge type" id="typeBadge">Data app</span>
+  <span class="badge cls" id="clsBadge">Confidential</span>
+  <span class="badge" id="tierBadge">Draft · T0</span>
+  <div class="spacer"></div>
+  <span class="saved" id="saved">Version 7 · saved</span>
+  <button class="btn" id="histBtn">History</button>
+  <button class="btn primary" id="pubBtn">Publish ▸ T2</button>
+</header>
+<div id="pub" role="dialog" aria-label="Publish"></div>
+
+<main>
+  <section class="chat" aria-label="Chat">
+    <div class="chat-head"><h3>Chat</h3><span class="badge">Model: keystone-coder</span></div>
+    <div class="msgs" id="msgs"></div>
+    <div class="chips" id="chips"></div>
+    <div class="composer">
+      <textarea id="prompt" placeholder="Describe a change…  e.g. add a table of the top regions"></textarea>
+      <button class="btn primary" id="send" aria-label="Send">↑</button>
+    </div>
+    <div class="note">Prototype: replies are simulated. In Keystone each message starts an AgentTurn workflow (design §5).</div>
+  </section>
+
+  <section class="canvas" aria-label="Canvas">
+    <div class="tabs" role="tablist" id="viewTabs">
+      <button class="tab" role="tab" data-v="preview" aria-selected="true">Preview</button>
+      <button class="tab" role="tab" data-v="edit" aria-selected="false">Visual edit<span class="hint">no model call</span></button>
+      <button class="tab" role="tab" data-v="code" aria-selected="false">OpenUI Lang</button>
+      <button class="tab" role="tab" data-v="spec" aria-selected="false" id="specTab">Data &amp; lineage</button>
+    </div>
+    <div class="stage" id="stage"></div>
+  </section>
+
+  <aside class="side" aria-label="Inspector">
+    <div class="tabs" role="tablist" id="sideTabs">
+      <button class="tab" role="tab" data-s="inspect" aria-selected="true">Inspect</button>
+      <button class="tab" role="tab" data-s="add" aria-selected="false">Components</button>
+      <button class="tab" role="tab" data-s="data" aria-selected="false">Data</button>
+    </div>
+    <div class="body" id="side"></div>
+  </aside>
+</main>
+<footer id="foot"></footer>
+<div id="tip"></div>
+
+<script>
+// ===================== mock data (illustrative, not real figures) =====================
+const MONTHS = ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun'];
+const ACTUAL_MONTHS = 5;                         // FY27 actuals closed through Nov
+const AF = [0.96, 0.98, 1.03, 1.01, 0.99];
+const PF = [0.97, 0.99, 1.01, 1.01, 1.00, 1.02, 1.03, 0.98, 1.00, 1.02, 1.00, 0.97];
+const REGIONS = [
+  ['US-East', 'Americas', 14.2, 3.1, 31.5], ['US-West', 'Americas', 11.8, -4.6, 29.8], ['Canada', 'Americas', 4.1, 1.2, 30.2], ['LATAM', 'Americas', 3.3, -7.9, 26.4],
+  ['UK & Ireland', 'EMEIA', 9.6, 2.4, 33.1], ['Germany', 'EMEIA', 7.9, -1.8, 32.0], ['France', 'EMEIA', 5.2, 0.6, 30.9], ['Nordics', 'EMEIA', 3.0, -3.3, 34.2],
+  ['Japan', 'Asia-Pacific', 5.5, 4.4, 28.7], ['Oceania', 'Asia-Pacific', 4.4, -2.7, 31.0], ['India', 'Asia-Pacific', 2.9, 6.1, 27.5], ['ASEAN', 'Asia-Pacific', 2.6, -0.9, 29.1],
+].map(([name, area, base, v, margin]) => ({
+  name, area, margin,
+  actual: AF.map(f => base * f * (1 + v / 100)),
+  plan: PF.map(f => base * f),
+}));
+const AREAS = ['All', 'Americas', 'EMEIA', 'Asia-Pacific'];
+const METRICS = {
+  'finance.revenue': { label: 'Revenue', unit: '$M', certified: true, source: 'databricks · finance_gold.revenue_monthly' },
+  'finance.plan_revenue': { label: 'Plan revenue', unit: '$M', certified: true, source: 'databricks · fpa_gold.plan_monthly' },
+  'finance.revenue_vs_plan_pct': { label: 'Revenue vs plan', unit: '%', certified: true, source: 'Cube · derived from revenue, plan' },
+  'finance.gross_margin_pct': { label: 'Gross margin', unit: '%', certified: true, source: 'databricks · finance_gold.margin_monthly' },
+  'sales.pipeline_forecast': { label: 'Pipeline forecast', unit: '$M', certified: false, source: 'snowflake · sales_sandbox.pipeline (draft)' },
+};
+const AS_OF = '30 Nov 2026 close';
+const fmtM = v => '$' + v.toFixed(1) + 'M';
+const fmtP = v => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
+
+// ===================== app state =====================
+const S = {
+  app: 'data', view: 'preview', side: 'inspect', sel: null, area: 'All', lineage: null, version: 7,
+  data: { title: 'Regional revenue vs plan · FY27', tiles: [
+    { id: 'k1', type: 'kpi', w: 2, title: 'Revenue YTD', metric: 'finance.revenue' },
+    { id: 'k2', type: 'kpi', w: 2, title: 'Revenue vs plan YTD', metric: 'finance.revenue_vs_plan_pct' },
+    { id: 'k3', type: 'kpi', w: 2, title: 'Gross margin YTD', metric: 'finance.gross_margin_pct' },
+    { id: 'trend', type: 'line', w: 6, title: 'Revenue vs plan, monthly', metric: 'finance.revenue', showPlan: true },
+    { id: 'var', type: 'bar', w: 3, title: 'Variance to plan by sub-region', metric: 'finance.revenue_vs_plan_pct' },
+    { id: 'tbl', type: 'table', w: 3, title: 'Sub-region detail', metric: 'finance.revenue' },
+  ] },
+  form: { title: 'Expense claim', fields: [
+    { id: 'f1', type: 'user', label: 'Claimant', field: 'claimant', req: true, cls: 'Internal', help: 'Filled from your sign-in' },
+    { id: 'f2', type: 'date', label: 'Expense date', field: 'expenseDate', req: true, cls: 'Internal' },
+    { id: 'f3', type: 'select', label: 'Category', field: 'category', req: true, cls: 'Internal', options: ['Travel', 'Meals', 'Accommodation', 'Software', 'Other'] },
+    { id: 'f4', type: 'currency', label: 'Amount', field: 'amount', req: true, cls: 'Confidential' },
+    { id: 'f5', type: 'text', label: 'Engagement code', field: 'engagementCode', req: true, cls: 'Confidential', help: 'Validated against the engagement list' },
+    { id: 'f6', type: 'file', label: 'Receipt', field: 'receipt', req: true, cls: 'Confidential' },
+    { id: 'f7', type: 'textarea', label: 'Notes', field: 'notes', req: false, cls: 'Internal' },
+  ] },
+};
+const chat = {
+  data: [
+    ['user', 'Build a dashboard of FY27 revenue against plan by region. Show the monthly trend and flag sub-regions below plan.'],
+    ['agent', 'Done. I used certified metrics only, so this can be published up to T2.', [
+      'Matched starter: <code>finance-variance-dashboard@2.3</code>',
+      'Bound metrics: revenue, plan_revenue, revenue_vs_plan_pct <span class="muted">(certified)</span>',
+      'Wrote the view in OpenUI Lang (no code)',
+      'Previewed with your own access: 12 sub-regions visible']],
+    ['user', 'Add gross margin as a KPI and sort the variance chart worst first.'],
+    ['agent', 'Added a Gross margin KPI and sorted the variance chart ascending.', ['Edited view: 2 lines changed', 'Saved as version 7']],
+  ],
+  form: [
+    ['user', 'I need a form for staff to submit expense claims with a receipt, routed to their manager for approval.'],
+    ['agent', 'Created an expense claim form with manager approval. Submissions land in the app\'s own table and sync nightly to the lakehouse.', [
+      'Matched starter: <code>request-and-approve@1.8</code>',
+      'Wrote entity spec: ExpenseClaim, 7 fields',
+      'Wrote the view in OpenUI Lang (no code)',
+      'Row access: claimants see their own claims; managers see their reports\'']],
+  ],
+};
+const SUGGEST = { data: ['Add a table of the top regions', 'Show margin trend by month', 'Use the pipeline forecast metric'], form: ['Add a cost centre field', 'Make notes required over $500', 'Add a finance review step'] };
+
+// ===================== helpers =====================
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const regions = () => REGIONS.filter(r => S.area === 'All' || r.area === S.area);
+const sum = a => a.reduce((x, y) => x + y, 0);
+function totals(rs = regions()) {
+  const actual = sum(rs.map(r => sum(r.actual)));
+  const plan = sum(rs.map(r => sum(r.plan.slice(0, ACTUAL_MONTHS))));
+  const margin = sum(rs.map(r => r.margin * sum(r.actual))) / actual;
+  return { actual, plan, vsPlan: (actual / plan - 1) * 100, margin };
+}
+const monthly = () => MONTHS.map((_, i) => ({
+  m: MONTHS[i],
+  actual: i < ACTUAL_MONTHS ? sum(regions().map(r => r.actual[i])) : null,
+  plan: sum(regions().map(r => r.plan[i])),
+}));
+const tip = $('#tip');
+function showTip(e, html) { tip.innerHTML = html; tip.style.display = 'block'; tip.style.left = (e.clientX + 12) + 'px'; tip.style.top = (e.clientY + 12) + 'px'; }
+const hideTip = () => tip.style.display = 'none';
+
+// ===================== charts (thin marks, recessive grid, direct labels) =====================
+function lineChart(t, width) {
+  const W = Math.max(320, width), H = 220, L = 44, R = 92, T = 12, B = 26;
+  const d = monthly(), vals = d.flatMap(p => [p.actual, t.showPlan ? p.plan : null]).filter(v => v != null);
+  const max = Math.ceil(Math.max(...vals) * 1.08 / 5) * 5, min = Math.floor(Math.min(...vals) * 0.9 / 5) * 5;
+  const x = i => L + i * (W - L - R) / (MONTHS.length - 1), y = v => T + (H - T - B) * (1 - (v - min) / (max - min));
+  const ticks = [0, 1, 2, 3].map(k => min + k * (max - min) / 3);
+  const path = key => d.map((p, i) => p[key] == null ? '' : `${i && d[i - 1][key] != null ? 'L' : 'M'}${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join('');
+  const lastA = ACTUAL_MONTHS - 1;
+  let s = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(t.title)}" data-chart="line">`;
+  s += ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">$${v.toFixed(0)}M</text>`).join('');
+  s += MONTHS.map((m, i) => `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${m}</text>`).join('');
+  if (t.showPlan) {
+    s += `<path d="${path('plan')}" fill="none" stroke="var(--series-2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+    s += `<text class="lab" x="${x(11) + 8}" y="${y(d[11].plan) + 4}">Plan</text>`;
+  }
+  s += `<path d="${path('actual')}" fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  s += `<circle cx="${x(lastA)}" cy="${y(d[lastA].actual)}" r="4.5" fill="var(--series-1)" stroke="var(--surface-1)" stroke-width="2"/>`;
+  s += `<text class="lab" x="${x(lastA) + 9}" y="${y(d[lastA].actual) - 8}">Actual ${fmtM(d[lastA].actual)}</text>`;
+  s += `<line class="xh" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--ink-3)" stroke-width="1" visibility="hidden"/>`;
+  s += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" data-hit="line"/>`;
+  return { svg: s + '</svg>', x, L, R, W, d };
+}
+function barChart(t, width) {
+  const rs = regions().map(r => ({ name: r.name, v: (sum(r.actual) / sum(r.plan.slice(0, ACTUAL_MONTHS)) - 1) * 100 })).sort((a, b) => a.v - b.v);
+  const W = Math.max(280, width), row = 26, T = 6, H = T + rs.length * row + 18, LBL = 96, PAD = 58;
+  const ext = Math.max(8, Math.ceil(Math.max(...rs.map(r => Math.abs(r.v))))), arm = (W - LBL - 2 * PAD) / 2, mid = LBL + PAD + arm;
+  const sx = v => arm * v / ext;
+  let s = `<svg width="${W}" height="${H}" role="img" aria-label="${esc(t.title)}" data-chart="bar">`;
+  s += `<line x1="${mid}" x2="${mid}" y1="${T - 2}" y2="${H - 16}" stroke="var(--ink-3)"/>`;
+  rs.forEach((r, i) => {
+    const y0 = T + i * row, bw = Math.abs(sx(r.v)), neg = r.v < 0, bh = 14, by = y0 + (row - bh) / 2;
+    const x0 = neg ? mid - bw : mid;
+    // 4px rounded data-end, square at the baseline
+    const rr = Math.min(4, bw);
+    const d = neg
+      ? `M${mid},${by}H${x0 + rr}Q${x0},${by} ${x0},${by + rr}V${by + bh - rr}Q${x0},${by + bh} ${x0 + rr},${by + bh}H${mid}Z`
+      : `M${mid},${by}H${mid + bw - rr}Q${mid + bw},${by} ${mid + bw},${by + rr}V${by + bh - rr}Q${mid + bw},${by + bh} ${mid + bw - rr},${by + bh}H${mid}Z`;
+    s += `<text x="${LBL - 8}" y="${by + 11}" text-anchor="end" style="fill:var(--ink)">${esc(r.name)}</text>`;
+    s += `<path d="${d}" fill="${neg ? 'var(--div-neg)' : 'var(--div-pos)'}"/>`;
+    s += `<text x="${neg ? x0 - 5 : mid + bw + 5}" y="${by + 11}" text-anchor="${neg ? 'end' : 'start'}" style="fill:var(--ink)">${neg ? '▼ ' : ''}${fmtP(r.v)}</text>`;
+    s += `<rect x="${LBL}" y="${y0}" width="${W - LBL}" height="${row}" fill="transparent" data-hit="bar" data-n="${esc(r.name)}" data-v="${r.v}"/>`;
+  });
+  s += `<text x="${mid}" y="${H - 3}" text-anchor="middle">0% = on plan</text>`;
+  return s + '</svg>';
+}
+
+// ===================== tiles =====================
+function tileHead(t) {
+  return `<div class="tile-h"><h4>${esc(t.title)}</h4><button class="info" data-lin="${t.id}" aria-label="Where this number comes from">ⓘ</button></div>`;
+}
+function lineagePop(t) {
+  const m = METRICS[t.metric];
+  return `<div class="lineage" role="dialog"><dl>
+    <dt>Metric</dt><dd>${esc(m.label)} <span class="pill ${m.certified ? 'ok' : 'draft'}">${m.certified ? 'certified' : 'draft'}</span></dd>
+    <dt>Source</dt><dd>${esc(m.source)}</dd>
+    <dt>Query</dt><dd>Cube · ${esc(t.metric)} by ${t.type === 'line' ? 'fiscal_month' : 'sub_region'}, FY27${S.area !== 'All' ? ', area = ' + esc(S.area) : ''}</dd>
+    <dt>As of</dt><dd>${AS_OF}</dd>
+    <dt>Owner</dt><dd>Finance data stewards</dd>
+    <dt>Access</dt><dd>Queried as you; rows you can't see are excluded</dd></dl></div>`;
+}
+function kpiBody(t) {
+  const tt = totals();
+  if (t.metric === 'finance.revenue_vs_plan_pct') {
+    const good = tt.vsPlan >= 0;
+    return `<div class="kpi-v num">${fmtP(tt.vsPlan)}</div><div class="kpi-d"><span class="status ${good ? 'good' : 'bad'}"><i>${good ? '✓' : '!'}</i>${good ? 'On or above plan' : 'Below plan'}</span></div>`;
+  }
+  if (t.metric === 'finance.gross_margin_pct') return `<div class="kpi-v num">${tt.margin.toFixed(1)}%</div><div class="kpi-d">Weighted by revenue</div>`;
+  if (t.metric === 'sales.pipeline_forecast') return `<div class="kpi-v num">${fmtM(tt.plan * 0.41)}</div><div class="kpi-d">Draft metric · not certified</div>`;
+  return `<div class="kpi-v num">${fmtM(tt.actual)}</div><div class="kpi-d">Plan to date ${fmtM(tt.plan)}</div>`;
+}
+function tableBody() {
+  const rows = regions().map(r => { const a = sum(r.actual), p = sum(r.plan.slice(0, ACTUAL_MONTHS)); return { ...r, a, v: (a / p - 1) * 100 }; }).sort((x, y) => y.a - x.a);
+  return `<table class="t"><thead><tr><th>Sub-region</th><th class="r">Revenue YTD</th><th class="r">vs plan</th><th class="r">Margin</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td>${esc(r.name)}</td><td class="r num">${fmtM(r.a)}</td><td class="r num">${r.v < 0 ? '▼ ' : ''}${fmtP(r.v)}</td><td class="r num">${r.margin.toFixed(1)}%</td></tr>`).join('') + '</tbody></table>';
+}
+const TYPE_NAME = { kpi: 'KpiCard', line: 'LineChart', bar: 'BarChart', table: 'Table' };
+function tileShell(t, inner) {
+  return `<div class="tile w${t.w}${S.sel === t.id ? ' sel' : ''}" data-tile="${t.id}">
+    <span class="tag">${TYPE_NAME[t.type] || t.type}</span>
+    <div class="tool"><button data-act="up" title="Move up">↑</button><button data-act="down" title="Move down">↓</button><button data-act="wider" title="Wider">⇔</button><button data-act="del" title="Remove">✕</button></div>
+    ${inner}${S.lineage === t.id ? lineagePop(t) : ''}</div>`;
+}
+
+// ===================== renderers =====================
+const charts = [];
+function renderDataApp() {
+  const A = S.data;
+  let h = `<div class="app"><div class="app-title"><h1>${esc(A.title)}</h1><span class="asof">As of ${AS_OF} · Confidential</span></div>
+    <div class="filters"><span class="lbl">Area</span>${AREAS.map(a => `<button class="seg" data-area="${a}" aria-pressed="${S.area === a}">${a}</button>`).join('')}</div><div class="grid">`;
+  for (const t of A.tiles) {
+    let inner = tileHead(t);
+    if (t.type === 'kpi') inner += kpiBody(t);
+    else if (t.type === 'line') inner += `${t.showPlan ? '<div class="legend"><span style="--c:var(--series-1)">Actual</span><span style="--c:var(--series-2)">Plan</span></div>' : ''}<div class="chart" data-c="${t.id}"></div>`;
+    else if (t.type === 'bar') inner += `<div class="chart" data-c="${t.id}"></div>`;
+    else if (t.type === 'table') inner += tableBody();
+    h += tileShell(t, inner);
+  }
+  $('#stage').innerHTML = h + '</div></div>';
+  drawCharts();
+}
+function drawCharts() {
+  charts.length = 0;
+  document.querySelectorAll('.chart').forEach(el => {
+    const t = S.data.tiles.find(x => x.id === el.dataset.c), w = el.clientWidth;
+    if (t.type === 'line') { const c = lineChart(t, w); el.innerHTML = c.svg; charts.push({ el, c, t }); }
+    else el.innerHTML = barChart(t, w);
+  });
+}
+function renderFormApp() {
+  const F = S.form;
+  let h = `<div class="app"><div class="app-title"><h1>${esc(F.title)}</h1><span class="asof">Functional app · submissions stored in Keystone</span></div><div class="form">`;
+  for (const f of F.fields) {
+    const cl = `<span class="cl ${f.cls === 'PII' ? 'pii' : ''}">${f.cls}</span>`;
+    let input;
+    if (f.type === 'select') input = `<select disabled><option>${f.options[0]}</option></select>`;
+    else if (f.type === 'textarea') input = `<textarea rows="2" disabled></textarea>`;
+    else if (f.type === 'file') input = `<input type="text" disabled placeholder="Drop a PDF or image">`;
+    else if (f.type === 'user') input = `<input type="text" disabled value="(you)">`;
+    else if (f.type === 'date') input = `<input type="date" disabled>`;
+    else if (f.type === 'currency') input = `<input type="text" disabled placeholder="0.00  USD">`;
+    else input = `<input type="text" disabled>`;
+    h += tileShell(f, `<div class="field"><label>${esc(f.label)}${f.req ? '<span class="req">*</span>' : ''}${cl}</label>${input}${f.help ? `<div class="help">${esc(f.help)}</div>` : ''}</div>`)
+      .replace('class="tile w' + f.w, 'class="tile w6');
+  }
+  h += `<div class="approval">⇢ On submit: <b>Manager approval</b> (Temporal workflow, reminders after 3 days) → finance export nightly</div>
+    <div><button class="btn primary" disabled>Submit claim</button></div></div></div>`;
+  $('#stage').innerHTML = h;
+}
+
+// ---------- OpenUI Lang (illustrative syntax), generated from the same state ----------
+function openuiData() {
+  const A = S.data, line = [];
+  const k = { kpi: [], rest: [] };
+  A.tiles.forEach(t => (t.type === 'kpi' ? k.kpi : k.rest).push(t));
+  line.push(`<span class="c">// Generated by the agent; edited visually. Rendered by @corp/ui, queries via Cube.</span>`);
+  line.push(`<span class="k">root</span> = Page(<span class="s">"${esc(A.title)}"</span>, [filters, kpis, ${k.rest.map(t => t.id).join(', ')}])`);
+  line.push(`<span class="k">filters</span> = FilterBar([Segmented(<span class="s">"area"</span>, options: dimension(<span class="s">"org.area"</span>))])`);
+  line.push(`<span class="k">kpis</span> = Row([${k.kpi.map(t => t.id).join(', ')}])`);
+  for (const t of A.tiles) {
+    if (t.type === 'kpi') line.push(`<span class="k">${t.id}</span> = KpiCard(<span class="s">"${esc(t.title)}"</span>, metric(<span class="s">"${t.metric}"</span>), period: <span class="s">"FY27_YTD"</span>)`);
+    if (t.type === 'line') line.push(`<span class="k">${t.id}</span> = LineChart(<span class="s">"${esc(t.title)}"</span>, metric([<span class="s">"${t.metric}"</span>${t.showPlan ? ', <span class="s">"finance.plan_revenue"</span>' : ''}]), by: <span class="s">"fiscal_month"</span>, width: ${t.w})`);
+    if (t.type === 'bar') line.push(`<span class="k">${t.id}</span> = BarChart(<span class="s">"${esc(t.title)}"</span>, metric(<span class="s">"${t.metric}"</span>), by: <span class="s">"sub_region"</span>, diverging: true, sort: <span class="s">"asc"</span>, width: ${t.w})`);
+    if (t.type === 'table') line.push(`<span class="k">${t.id}</span> = Table(<span class="s">"${esc(t.title)}"</span>, metric([<span class="s">"finance.revenue"</span>, <span class="s">"finance.revenue_vs_plan_pct"</span>, <span class="s">"finance.gross_margin_pct"</span>]), by: <span class="s">"sub_region"</span>, width: ${t.w})`);
+  }
+  return line.join('\n');
+}
+function openuiForm() {
+  const F = S.form, T = { user: 'UserField', date: 'DateField', select: 'SelectField', currency: 'CurrencyField', text: 'TextField', file: 'FileField', textarea: 'TextArea', number: 'NumberField' };
+  const l = [`<span class="c">// Fields bind to the ExpenseClaim entity; the platform stores and secures the data.</span>`,
+    `<span class="k">root</span> = Form(<span class="s">"${esc(F.title)}"</span>, entity: <span class="s">"ExpenseClaim"</span>, [${F.fields.map(f => f.id).join(', ')}], onSubmit: approval)`];
+  F.fields.forEach(f => l.push(`<span class="k">${f.id}</span> = ${T[f.type]}(<span class="s">"${esc(f.label)}"</span>, field: <span class="s">"${f.field}"</span>${f.req ? ', required: true' : ''})`));
+  l.push(`<span class="k">approval</span> = Approval(<span class="s">"manager"</span>, remindAfter: <span class="s">"3d"</span>)`);
+  return l.join('\n');
+}
+function entitySpec() {
+  const map = { user: 'user', date: 'date', select: 'enum', currency: 'money', text: 'string', file: 'file', textarea: 'text', number: 'number' };
+  return JSON.stringify({ entity: 'ExpenseClaim', ownerField: 'claimant', fields: S.form.fields.map(f => ({ name: f.field, type: map[f.type], required: f.req, classification: f.cls, ...(f.options ? { values: f.options } : {}) })),
+    access: { read: ['owner', 'role:manager_of_owner', 'role:finance'], write: ['owner'] } }, null, 2);
+}
+
+function renderSpecView() {
+  if (S.app === 'form') {
+    $('#stage').innerHTML = `<p class="codenote">Entity spec: the spec compiler turns this into a Postgres schema, row-level security, column grants and the PostgREST API. The model never writes SQL or DDL.</p><pre class="code">${esc(entitySpec())}</pre>`;
+    return;
+  }
+  const used = [...new Set(S.data.tiles.map(t => t.metric).concat(S.data.tiles.some(t => t.showPlan) ? ['finance.plan_revenue'] : []))];
+  $('#stage').innerHTML = `<div class="app"><div class="app-title"><h1>Data &amp; lineage</h1><span class="asof">Every number traces to a metric, a source and an as-of time</span></div>
+  <table class="t"><thead><tr><th>Metric</th><th>State</th><th>Source</th><th>Used by</th></tr></thead><tbody>
+  ${used.map(m => `<tr><td>${esc(METRICS[m].label)} <span class="muted">${m}</span></td><td><span class="pill ${METRICS[m].certified ? 'ok' : 'draft'}">${METRICS[m].certified ? 'certified' : 'draft'}</span></td><td>${esc(METRICS[m].source)}</td><td>${S.data.tiles.filter(t => t.metric === m || (m === 'finance.plan_revenue' && t.showPlan)).map(t => esc(t.title)).join(', ')}</td></tr>`).join('')}
+  </tbody></table>
+  <p class="asof" style="margin-top:12px">Connector: Databricks (certified) · queries run as the viewer via on-behalf-of token · cached by Cube, refreshed after each close.</p></div>`;
+}
+
+// ===================== side panel =====================
+function sideInspect() {
+  if (S.app === 'data') {
+    const t = S.data.tiles.find(x => x.id === S.sel);
+    if (!t) return `<div class="empty">Select a tile on the canvas to edit it.<br><br>Switch to <b>Visual edit</b> to click tiles, move them, resize them or remove them. Visual edits change the view directly and need no model call.</div>`;
+    const opts = Object.entries(METRICS).filter(([k]) => t.type !== 'bar' || k.endsWith('_pct')).map(([k, m]) =>
+      `<option value="${k}" ${k === t.metric ? 'selected' : ''}>${m.label}${m.certified ? '' : ' (draft)'}</option>`).join('');
+    return `<h3>${TYPE_NAME[t.type]} · ${t.id}</h3>
+      <div class="prop"><label for="pTitle">Title</label><input type="text" id="pTitle" value="${esc(t.title)}"></div>
+      <div class="prop"><label for="pMetric">Metric</label><select id="pMetric">${opts}</select></div>
+      ${!METRICS[t.metric].certified ? '<div class="warn">Draft metric: this app can be published at T1 at most until finance data stewards certify it.</div>' : ''}
+      ${t.type === 'kpi' || t.type === 'line' || t.type === 'bar' ? `<div class="prop"><label for="pType">Show as</label><select id="pType">${['kpi', 'line', 'bar', 'table'].map(x => `<option value="${x}" ${x === t.type ? 'selected' : ''}>${TYPE_NAME[x]}</option>`).join('')}</select></div>` : ''}
+      ${t.type === 'line' ? `<div class="checks"><label><input type="checkbox" id="pPlan" ${t.showPlan ? 'checked' : ''}> Compare with plan</label></div>` : ''}
+      <div class="prop"><label for="pW">Width</label><select id="pW">${[2, 3, 4, 6].map(w => `<option ${w === t.w ? 'selected' : ''} value="${w}">${w} of 6 columns</option>`).join('')}</select></div>
+      <div class="kv" style="margin-top:4px"><dt>Component</dt><dd>@corp/ui ${TYPE_NAME[t.type]}</dd><dt>Source</dt><dd>${esc(METRICS[t.metric].source)}</dd></div>`;
+  }
+  const f = S.form.fields.find(x => x.id === S.sel);
+  if (!f) return `<div class="empty">Select a field on the canvas to edit it.<br><br>Every field carries a data classification. Raising one to PII moves the app to a stricter publish tier automatically.</div>`;
+  return `<h3>Field · ${f.field}</h3>
+    <div class="prop"><label for="fLabel">Label</label><input type="text" id="fLabel" value="${esc(f.label)}"></div>
+    <div class="prop"><label for="fType">Type</label><select id="fType">${['text', 'textarea', 'number', 'currency', 'date', 'select', 'file', 'user'].map(x => `<option ${x === f.type ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+    <div class="checks"><label><input type="checkbox" id="fReq" ${f.req ? 'checked' : ''}> Required</label></div>
+    <div class="prop"><label for="fCls">Classification</label><select id="fCls">${['Public', 'Internal', 'Confidential', 'PII'].map(x => `<option ${x === f.cls ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+    ${f.cls === 'PII' ? '<div class="warn red">PII field: publishing now needs T3 (security review + data-protection sign-off). The column is only granted to roles cleared for PII.</div>' : ''}
+    <div class="prop"><label for="fHelp">Help text</label><input type="text" id="fHelp" value="${esc(f.help || '')}"></div>`;
+}
+function sideAdd() {
+  const items = S.app === 'data'
+    ? [['▭', 'KPI card', 'kpi'], ['╱', 'Line chart', 'line'], ['▤', 'Bar chart', 'bar'], ['☰', 'Table', 'table']]
+    : [['Aa', 'Text', 'text'], ['#', 'Number', 'number'], ['☷', 'Select', 'select'], ['▦', 'Date', 'date'], ['⇪', 'File', 'file'], ['¶', 'Long text', 'textarea']];
+  return `<h3>@corp/ui components</h3><div class="palette">${items.map(([i, n, k]) => `<button data-add="${k}"><b>${i}</b>${n}</button>`).join('')}</div>
+    <div class="empty">Only catalog components can appear in an app, so there is no generated UI code to scan or sandbox. Missing a component? The custom (Next.js) variant covers it.</div>`;
+}
+function sideData() {
+  if (S.app === 'data') return `<h3>Bound data</h3>
+    <div class="src"><b>Databricks · Finance gold</b><span class="muted">Certified connector · on-behalf-of</span><span>revenue_monthly, plan_monthly, margin_monthly</span></div>
+    <div class="src"><b>Cube · finance metrics</b><span class="muted">4 certified, 1 draft available</span><span>Cache refreshed after each close</span></div>
+    <div class="src"><b>Pipelines</b><span class="muted">None: this app reads certified tables directly</span></div>
+    <div class="empty">Builders pick sources from the certified catalog; they can't add connections or credentials.</div>`;
+  return `<h3>Where submissions go</h3>
+    <div class="src"><b>Keystone Postgres · app_expense_claims</b><span class="muted">PostgREST · row-level security from the entity spec</span></div>
+    <div class="src"><b>Nightly export</b><span class="muted">Airflow → lakehouse schema app_expense_claims</span><span>So data apps can analyse claims</span></div>
+    <div class="src"><b>Approval</b><span class="muted">Temporal workflow · Teams + email notifications</span></div>`;
+}
+
+// ===================== governance chips =====================
+function tier() {
+  if (S.app === 'data') {
+    const draft = S.data.tiles.some(t => !METRICS[t.metric].certified);
+    return draft ? { max: 'T1', why: 'a draft metric is in use' } : { max: 'T2', why: 'Confidential data, certified metrics' };
+  }
+  return S.form.fields.some(f => f.cls === 'PII') ? { max: 'T3', why: 'a PII field needs data-protection sign-off' } : { max: 'T2', why: 'Confidential fields' };
+}
+
+// ===================== main render =====================
+function render() {
+  document.body.classList.toggle('edit', S.view === 'edit');
+  $('#typeBadge').textContent = S.app === 'data' ? 'Data app' : 'Functional app';
+  $('#specTab').textContent = S.app === 'data' ? 'Data & lineage' : 'Entity spec';
+  const tr = tier();
+  $('#pubBtn').textContent = `Publish ▸ ${tr.max}`;
+  $('#saved').textContent = `Version ${S.version} · saved`;
+  document.querySelectorAll('#viewTabs .tab').forEach(b => b.setAttribute('aria-selected', b.dataset.v === S.view));
+  document.querySelectorAll('#sideTabs .tab').forEach(b => b.setAttribute('aria-selected', b.dataset.s === S.side));
+  if (S.view === 'code') $('#stage').innerHTML = `<p class="codenote">The view the model wrote, in OpenUI Lang (illustrative syntax). Visual edits rewrite these lines directly; nothing here is executable code.</p><pre class="code">${S.app === 'data' ? openuiData() : openuiForm()}</pre>`;
+  else if (S.view === 'spec') renderSpecView();
+  else (S.app === 'data' ? renderDataApp : renderFormApp)();
+  $('#side').innerHTML = S.side === 'inspect' ? sideInspect() : S.side === 'add' ? sideAdd() : sideData();
+  const lines = (S.app === 'data' ? openuiData() : openuiForm()).split('\n').length - 1;
+  $('#foot').innerHTML = `<span><span class="dot"></span><b>Preview live</b></span><span>Rendered from <b>${lines} lines</b> of OpenUI Lang · no generated code</span>
+    <span>${S.app === 'data' ? 'Queries run as you · cached by Cube' : 'Data stored by the platform · RLS from the entity spec'}</span><span>Publish limit: <b>${tr.max}</b> (${tr.why})</span>`;
+  renderChat();
+}
+function renderChat() {
+  $('#msgs').innerHTML = chat[S.app].map(([who, text, steps]) => `<div class="msg ${who}">${who === 'agent' ? '<div class="who">Keystone</div>' : ''}${text}${steps ? `<ul class="steps">${steps.map(s => `<li${s.run ? ' class="run"' : ''}>${s.run ? s.t : s}</li>`).join('')}</ul>` : ''}</div>`).join('');
+  $('#chips').innerHTML = SUGGEST[S.app].map(s => `<button class="chip">${esc(s)}</button>`).join('');
+  $('#msgs').scrollTop = 1e6;
+}
+function bump() { S.version++; render(); }
+
+// ===================== interactions =====================
+document.addEventListener('click', e => {
+  const b = e.target.closest('button, [data-tile]');
+  if (!b) { if (S.lineage) { S.lineage = null; render(); } return; }
+  if (b.dataset.v) { S.view = b.dataset.v; if (S.view !== 'edit') S.sel = S.view === 'preview' ? S.sel : S.sel; return render(); }
+  if (b.dataset.s) { S.side = b.dataset.s; return render(); }
+  if (b.dataset.area) { S.area = b.dataset.area; return render(); }
+  if (b.dataset.lin) { S.lineage = S.lineage === b.dataset.lin ? null : b.dataset.lin; return render(); }
+  if (b.dataset.act) {
+    const list = S.app === 'data' ? S.data.tiles : S.form.fields, i = list.findIndex(x => x.id === S.sel);
+    if (i < 0) return;
+    if (b.dataset.act === 'up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
+    if (b.dataset.act === 'down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
+    if (b.dataset.act === 'wider' && list[i].w) list[i].w = { 2: 3, 3: 4, 4: 6, 6: 2 }[list[i].w];
+    if (b.dataset.act === 'del') { list.splice(i, 1); S.sel = null; }
+    return bump();
+  }
+  if (b.dataset.add) {
+    const id = 'n' + Date.now().toString(36).slice(-4);
+    if (S.app === 'data') S.data.tiles.push({ id, type: b.dataset.add, w: b.dataset.add === 'kpi' ? 2 : 3, title: 'New ' + TYPE_NAME[b.dataset.add], metric: b.dataset.add === 'bar' ? 'finance.revenue_vs_plan_pct' : 'finance.revenue', showPlan: true });
+    else S.form.fields.push({ id, type: b.dataset.add, label: 'New field', field: 'field' + S.form.fields.length, req: false, cls: 'Internal', w: 6, ...(b.dataset.add === 'select' ? { options: ['Option A', 'Option B'] } : {}) });
+    S.sel = id; S.side = 'inspect'; if (S.view !== 'edit') S.view = 'edit';
+    return bump();
+  }
+  if (b.classList.contains('chip')) { $('#prompt').value = b.textContent; return send(); }
+  if (b.id === 'send') return send();
+  if (b.id === 'pubBtn') return togglePub();
+  if (b.id === 'histBtn') { $('#saved').textContent = `Versions 1–${S.version} · each is a git commit; restore any`; return; }
+  if (b.dataset.tile && S.view === 'edit') { S.sel = b.dataset.tile; S.side = 'inspect'; return render(); }
+});
+document.addEventListener('change', e => {
+  const id = e.target.id;
+  if (S.app === 'data') {
+    const t = S.data.tiles.find(x => x.id === S.sel); if (!t) return;
+    if (id === 'pMetric') t.metric = e.target.value;
+    if (id === 'pType') { t.type = e.target.value; if (t.type === 'bar') t.metric = 'finance.revenue_vs_plan_pct'; }
+    if (id === 'pPlan') t.showPlan = e.target.checked;
+    if (id === 'pW') t.w = +e.target.value;
+  } else {
+    const f = S.form.fields.find(x => x.id === S.sel); if (!f) return;
+    if (id === 'fType') { f.type = e.target.value; if (f.type === 'select' && !f.options) f.options = ['Option A', 'Option B']; }
+    if (id === 'fReq') f.req = e.target.checked;
+    if (id === 'fCls') f.cls = e.target.value;
+  }
+  bump();
+});
+document.addEventListener('input', e => {
+  const t = S.app === 'data' ? S.data.tiles.find(x => x.id === S.sel) : S.form.fields.find(x => x.id === S.sel);
+  if (!t) return;
+  if (e.target.id === 'pTitle') t.title = e.target.value;
+  else if (e.target.id === 'fLabel') t.label = e.target.value;
+  else if (e.target.id === 'fHelp') t.help = e.target.value;
+  else return;
+  const el = document.querySelector(`[data-tile="${t.id}"] h4, [data-tile="${t.id}"] .field label`);
+  if (el && el.tagName === 'H4') el.textContent = t.title;
+});
+document.addEventListener('focusout', e => { if (['pTitle', 'fLabel', 'fHelp'].includes(e.target.id)) bump(); });
+$('#appSel').addEventListener('change', e => { S.app = e.target.value; S.sel = null; S.lineage = null; S.version = S.app === 'data' ? 7 : 3; render(); });
+$('#prompt').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+
+// hover layer: crosshair + tooltip on the line, per-bar tooltip
+document.addEventListener('mousemove', e => {
+  const hit = e.target.closest && e.target.closest('[data-hit]');
+  document.querySelectorAll('.xh').forEach(x => x.setAttribute('visibility', 'hidden'));
+  if (!hit) return hideTip();
+  if (hit.dataset.hit === 'bar') return showTip(e, `<b>${hit.dataset.n}</b><br>${fmtP(+hit.dataset.v)} vs plan${+hit.dataset.v < 0 ? ' · below plan' : ''}`);
+  const ch = charts.find(c => c.el.contains(hit)); if (!ch) return;
+  const box = hit.getBoundingClientRect(), { c } = ch, px = e.clientX - box.left + c.L;
+  const i = Math.max(0, Math.min(11, Math.round((px - c.L) / ((c.W - c.L - c.R) / 11))));
+  const xh = ch.el.querySelector('.xh'); xh.setAttribute('x1', c.x(i)); xh.setAttribute('x2', c.x(i)); xh.setAttribute('visibility', 'visible');
+  const p = c.d[i];
+  showTip(e, `<b>${p.m} FY27</b><br>Actual: ${p.actual == null ? '—' : fmtM(p.actual)}${ch.t.showPlan ? `<br>Plan: ${fmtM(p.plan)}` : ''}`);
+});
+document.addEventListener('mouseleave', hideTip);
+new ResizeObserver(() => { if (S.app === 'data' && (S.view === 'preview' || S.view === 'edit')) drawCharts(); }).observe($('#stage'));
+
+// publish popover
+function togglePub() {
+  const p = $('#pub'), tr = tier();
+  if (p.style.display === 'block') { p.style.display = 'none'; return; }
+  p.innerHTML = `<b>Publish version ${S.version} at ${tr.max}</b><div class="muted" style="margin-top:2px">Because ${tr.why}.</div><ol>
+    <li>Policy check (OPA): tier from classification + audience</li>
+    ${S.app === 'data' ? '<li>Metrics certified; connector grants checked</li>' : '<li>Schema plan (Atlas); no destructive changes</li>'}
+    <li>Named owner + backup owner</li>
+    <li>${tr.max === 'T1' ? 'Automatic gates only' : tr.max === 'T2' ? 'Manager approval' : 'Security + data-protection sign-off'}</li>
+    <li>Live at ${S.app === 'data' ? 'revenue-vs-plan' : 'expense-claims'}.apps.keystone.corp behind SSO</li></ol>
+    <div class="muted" style="margin-top:8px">Prototype: nothing is published.</div>`;
+  p.style.display = 'block';
+}
+
+// simulated agent turn
+function send() {
+  const v = $('#prompt').value.trim(); if (!v) return;
+  $('#prompt').value = '';
+  chat[S.app].push(['user', esc(v)]);
+  const steps = [{ run: true, t: 'Classifying request (router model)' }];
+  const msg = ['agent', 'Working on it…', steps]; chat[S.app].push(msg); renderChat();
+  setTimeout(() => {
+    const low = v.toLowerCase();
+    if (S.app === 'data') {
+      if (low.includes('forecast')) {
+        S.data.tiles.push({ id: 'fc', type: 'kpi', w: 2, title: 'Pipeline forecast', metric: 'sales.pipeline_forecast' });
+        msg[1] = 'Added a Pipeline forecast KPI. Heads-up: that metric is a <b>draft</b>, so this app can only be published at T1 until it is certified.';
+        msg[2] = ['Found metric: sales.pipeline_forecast <span class="muted">(draft)</span>', 'Edited view: 1 line added', `Saved as version ${S.version + 1}`];
+      } else if (low.includes('margin')) {
+        S.data.tiles.push({ id: 'mt', type: 'line', w: 6, title: 'Gross margin, monthly', metric: 'finance.gross_margin_pct', showPlan: false });
+        msg[1] = 'Added a monthly gross margin chart (certified metric).';
+        msg[2] = ['Bound metric: gross_margin_pct <span class="muted">(certified)</span>', 'Edited view: 1 line added', `Saved as version ${S.version + 1}`];
+      } else {
+        S.data.tiles.push({ id: 'tb' + S.version, type: 'table', w: 6, title: 'Top sub-regions by revenue', metric: 'finance.revenue' });
+        msg[1] = 'Added a table of sub-regions, sorted by revenue.';
+        msg[2] = ['Reused certified metrics: revenue, revenue_vs_plan_pct, gross_margin_pct', 'Edited view: 1 line added', `Saved as version ${S.version + 1}`];
+      }
+    } else {
+      const label = low.includes('cost') ? 'Cost centre' : low.includes('review') ? 'Finance reviewer' : 'Justification';
+      S.form.fields.push({ id: 'x' + S.version, type: low.includes('review') ? 'user' : 'text', label, field: label.replace(/\W/g, '').replace(/^./, c => c.toLowerCase()), req: true, cls: 'Internal', w: 6 });
+      msg[1] = `Added a <b>${label}</b> field. The entity spec gained one additive column, so no data is affected.`;
+      msg[2] = ['Updated entity spec: 1 field added (additive)', 'Edited view: 1 line added', `Saved as version ${S.version + 1}`];
+    }
+    bump();
+  }, 900);
+}
+
+// deep link: ?app=form, ?view=edit|code|spec
+const q = new URLSearchParams(location.search);
+if (q.get('app') === 'form') { S.app = 'form'; S.version = 3; $('#appSel').value = 'form'; }
+if (['edit', 'code', 'spec'].includes(q.get('view'))) S.view = q.get('view');
+if (q.get('sel')) { S.sel = q.get('sel'); S.view = 'edit'; }
+render();
+</script>
+</body>
+</html>
