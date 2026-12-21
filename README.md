@@ -212,6 +212,7 @@ Every diagram in the repo (27), grouped by document. Links jump to the heading a
 | 19 | [Prompt cache layout (order matters)](docs/design.md#prompt-cache-layout-order-matters) | [10. Cost](docs/design.md#10-cost-template-first-generation) | Flowchart | Prompt layers from most to least shared for vLLM prefix caching |
 | 20 | [Publish pipeline (a Temporal workflow)](docs/design.md#publish-pipeline-a-temporal-workflow) | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Sequence | OPA tier, Tekton build and gates, approvals, migration, atomic route switch |
 | 21 | [Lifecycle (Temporal schedules drive it)](docs/design.md#lifecycle-temporal-schedules-drive-it) | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | State machine | Draft, published, flagged, archived, handover, ejected |
+| 21a | [Alerting: who gets told, and how](docs/design.md#alerting-who-gets-told-and-how) | [12. Observability and SLOs](docs/design.md#12-observability-and-slos) | Flowchart | Signals → Alertmanager / notifier workflow → paging, Teams, email, ServiceNow, in-app; noisy-neighbour limits per shared resource |
 | 22 | [Phases (gated on exit criteria, not dates)](docs/design.md#phases-gated-on-exit-criteria-not-dates) | [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Flowchart | Spike → pilot → expand → firm-wide, with exit criteria |
 
 ### Security
@@ -270,7 +271,7 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Trust boundaries, 23 attack vectors and controls (incl. generated queries, confused deputy, injection through data, export, small-cell inference, pipelines, cross-client), supply-chain pipeline |
 | [10. Cost: template-first generation](docs/design.md#10-cost-template-first-generation) | Two running costs (LLM tokens, warehouse compute), generation ladder, template library, prompt-cache layout, cost levers, annual spend |
 | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Publish tiers T0-T4 (OPA, incl. external clients and SOX maker-checker), publish workflow (Tekton + Chains), shared app host, app lifecycle and eject |
-| [12. Observability and SLOs](docs/design.md#12-observability-and-slos) | SLOs and telemetry (OpenTelemetry, Prometheus, Jaeger, OpenSearch, Langfuse) |
+| [12. Observability and SLOs](docs/design.md#12-observability-and-slos) | SLOs, telemetry (OpenTelemetry, Prometheus, Jaeger, OpenSearch, Langfuse), noisy neighbours, alerting to on-call, app owners and business users (Alertmanager, Grafana, Teams, email, ServiceNow) |
 | [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Spike, pilot, expand, firm-wide phases with exit criteria; team of ~12 + data stewards |
 | [14. Risks and open questions](docs/design.md#14-risks-and-open-questions) | Risks with impact and mitigation |
 | [15. Out of scope (v1)](docs/design.md#15-out-of-scope-v1) | What v1 deliberately leaves out |

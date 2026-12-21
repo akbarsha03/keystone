@@ -100,6 +100,7 @@ Everything in the first two columns is identical on any cloud; only the last col
 | Build, provenance | **Tekton Pipelines + Chains** (Apache-2), **cosign** | — |
 | Security gates | Semgrep CE, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype | — |
 | Metrics, traces, logs | **OpenTelemetry**, Prometheus, Jaeger, OpenSearch (Apache-2); Grafana (AGPL, unmodified) | — |
+| Alerting | **Prometheus Alertmanager** (Apache-2) for routing; notifier workflow on Temporal | Paging via the firm's ITSM (ServiceNow / PagerDuty); Teams and email via Microsoft Graph (AWS: SNS / SES if the stamp runs there) |
 | SIEM | **OpenSearch Security Analytics**, forwarded to the firm's SOC | (AWS: Security Hub, if the SOC lives there) |
 | LLM tracing | **Langfuse** (MIT core) | — |
 | Evals | **promptfoo** (MIT) | — |
@@ -1114,10 +1115,78 @@ Ownerless apps are the year-2 problem of every citizen-developer platform (see S
 ### Telemetry
 
 - **Tracing:** OpenTelemetry across BFF → Temporal → worker → LiteLLM → provider → sandbox → PostgREST / Cube → connector, into **Jaeger**; one trace per AI turn, linked to the Temporal workflow ID.
-- **Metrics:** **Prometheus** (LiteLLM, Temporal, CloudNativePG, Ceph, Envoy, Cilium, Cube, Trino and Airflow all export natively), dashboards and alerts in **Grafana**.
+- **Metrics:** **Prometheus** (LiteLLM, Temporal, CloudNativePG, Ceph, Envoy, Cilium, Cube, Trino and Airflow all export natively), dashboards in **Grafana**, alert rules in Prometheus, routing in **Alertmanager**.
+- **Warehouse usage:** a small exporter reads the platforms' query history and billing tables (Databricks system tables, Snowflake query history; AWS: Redshift system views) every few minutes and publishes per-app metrics, joined on the `app_id` query tag.
 - **Logs:** **OpenSearch**.
 - **LLM:** **Langfuse** for per-request prompts, tokens, latency and outcome, with retention limits.
 - **Security:** audit events (prompts, tool calls, dependencies added, publishes, approvals) to **OpenSearch Security Analytics**, forwarded to the firm's SOC.
+
+### Noisy neighbours
+
+Keystone shares capacity with others in both directions: thousands of apps share our clusters, and our dashboards share the firm's warehouses with everyone else's workloads. Each shared resource gets a signal, an automatic limit, and a named person who is told.
+
+| Shared resource | Signal | Automatic response | Who is told |
+|---|---|---|---|
+| **The firm's warehouse** (Databricks SQL warehouse, Snowflake warehouse) | Per-connector queue depth and wait time (ours, real time); platform queue time and concurrency; Keystone's share of warehouse time per app | Per-app concurrency limit in Cube; per-connector queue with a circuit breaker; shed background work first (cache warm-ups, then pipelines) before interactive queries | Data platform on-call; the platform's owner; owners of the top apps by warehouse time |
+| **Warehouse budget** | Spend per app and BU from the billing tables (lags by hours, so it drives budgets, not live throttling) | Pause the app's scheduled refreshes at 100% of budget; interactive queries keep running from the cache | App owner; BU budget holder |
+| **One app on a shared Postgres cluster** | Requests/min, statement time, rows and storage per schema | Envoy rate limit per app, statement timeout, quota on rows and storage | App owner; Keystone on-call if the cluster SLO is at risk |
+| **Cube and Trino** | Query latency and pool saturation per app | Per-app concurrency, pre-aggregation suggested for the heaviest queries | Keystone on-call |
+| **LLM quota** | LiteLLM rate-limit and queue metrics per user and BU | Per-user and per-BU budgets; queue with an honest ETA | Keystone on-call; BU budget holder |
+| **Sandbox nodes** | Warm-pool depth, per-sandbox CPU | Kubernetes quotas, sandbox TTL, idle reclaim | Keystone on-call |
+
+**Live throttling uses our own connector-side metrics, never the billing tables,** because billing data is too late to protect the warehouse from a burst.
+
+### Alerting: who gets told, and how
+
+```mermaid
+flowchart LR
+    subgraph SIG["Signals"]
+        PM["Prometheus rules<br/>SLOs, saturation, budgets"]
+        WH["Warehouse exporter<br/>queue time, spend per app"]
+        AFE["Airflow + dbt<br/>run failed, checks failed"]
+        OM["OpenMetadata<br/>upstream schema change"]
+        BIZ["Data-app thresholds<br/>e.g. 'margin < 12%'"]
+    end
+
+    subgraph ROUTE["Routing"]
+        AM["Alertmanager<br/>group · dedupe · silence"]
+        NT["Notifier workflow<br/>(Temporal)"]
+    end
+
+    subgraph DEST["Connectors to people"]
+        PAGE["Firm paging / ITSM<br/>ServiceNow incident (or PagerDuty)"]
+        TEAMS["Microsoft Teams<br/>channel or chat"]
+        MAIL["Email<br/>Microsoft Graph"]
+        SNOW["ServiceNow ticket<br/>for app owners"]
+        INAPP["In-app banner<br/>+ builder inbox"]
+    end
+
+    PM --> AM
+    WH --> AM
+    AM -->|"platform: P1-P2"| PAGE
+    AM -->|"platform: warnings"| TEAMS
+    AM -->|"app-scoped labels"| NT
+    AFE --> NT
+    OM --> NT
+    BIZ --> NT
+    NT --> TEAMS
+    NT --> MAIL
+    NT --> SNOW
+    NT --> INAPP
+```
+
+| Audience | What they hear about | Channel | Tool |
+|---|---|---|---|
+| **Keystone on-call** (platform team) | SLO burn, saturation, noisy neighbours, provider failover, security gates | Page for P1-P2 through the firm's ITSM; Teams channel for warnings | Prometheus rules → **Alertmanager** (native email, webhook, Teams and PagerDuty receivers) |
+| **Data platform on-call** (owner of Databricks / Snowflake) | Keystone's load on their warehouse, circuit breaker open | Their own ITSM queue + Teams | Alertmanager route by `connector` label |
+| **App owners** (builders) | Pipeline failed, data-quality check failed, freshness breached, budget at 80% / 100%, upstream schema change, app idle and due for archive | Teams chat + email digest + in-app inbox; ServiceNow ticket at T2+ | **Notifier workflow** in Temporal: looks up the owner and backup owner, dedupes, respects quiet hours, escalates to the backup owner when unacknowledged |
+| **App users** (finance heads, analysts) | Business thresholds they subscribe to ("revenue below plan"), scheduled report delivery | Teams or email, with a link to the tile and its as-of time | Same notifier, evaluated after each refresh against certified metrics, as the subscriber's own identity |
+| **Security / SOC** | Gate escapes, audit anomalies | SOC tooling | OpenSearch Security Analytics → firm SIEM |
+
+- **Grafana** is for dashboards: the platform view, per-connector warehouse load, and a per-app health page that owners can open. Alert rules live in Prometheus and route through Alertmanager, so there's one routing tree with grouping, deduplication, silences and inhibition (a stamp outage suppresses the thousand app-level alerts underneath it).
+- **No separate on-call product.** Paging goes to the firm's existing ITSM (ServiceNow, or PagerDuty if that's what the firm uses) through Alertmanager receivers, so Keystone joins existing rotas instead of adding a new tool.
+- **Business alerts never contain the numbers for people who can't see them:** each subscriber's threshold is evaluated with their own identity, and the message carries the tile link and as-of time; values appear only where the classification allows them in email or Teams.
+- Notification connectors (Teams, email, ServiceNow) are part of the certified connector catalog (§8), with credentials in OpenBao.
 
 ---
 
