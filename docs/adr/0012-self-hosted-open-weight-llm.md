@@ -1,6 +1,6 @@
 # ADR-0012: Self-host open-weight models
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0015](0015-managed-llm-apis.md): we won't run models ourselves
 - **Date:** 2026-12-21
 
 ## Context

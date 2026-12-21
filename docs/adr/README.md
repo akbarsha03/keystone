@@ -14,7 +14,8 @@ Each ADR records one decision from the [design](../design.md): context, options 
 | [0008](0008-git-repo-per-app.md) | Version every app in its own git repo | Amended |
 | [0009](0009-durable-agent-runs.md) | Run agent loops as durable queued jobs | Superseded |
 | [0010](0010-deployment-stamps.md) | One deployment stamp per geography | Amended |
-| [0011](0011-open-source-first-stack.md) | Open-source-first stack | Accepted |
-| [0012](0012-self-hosted-open-weight-llm.md) | Self-host open-weight models | Accepted |
+| [0011](0011-open-source-first-stack.md) | Open-source-first stack | Amended |
+| [0012](0012-self-hosted-open-weight-llm.md) | Self-host open-weight models | Superseded |
 | [0013](0013-agent-sandbox-kata.md) | Run generated code in agent-sandbox + Kata microVMs | Accepted |
 | [0014](0014-temporal-durable-workflows.md) | Temporal for durable agent runs, publish and lifecycle | Accepted |
+| [0015](0015-managed-llm-apis.md) | Consume LLMs as managed APIs (Azure AI Foundry, AWS Bedrock, OpenRouter) behind LiteLLM | Accepted |

@@ -1,6 +1,6 @@
 # Keystone
 
-**An internal-only, enterprise AI app builder.** Employees describe an internal tool in chat and get a working, governed, hosted app, inside the firm's own tenant, on a **fully open-source stack, including the LLM**.
+**An internal-only, enterprise AI app builder.** Employees describe an internal tool in chat and get a working, governed, hosted app, inside the firm's own tenant, on an **open-source stack**, with LLMs consumed as **managed APIs** (Azure AI Foundry, AWS Bedrock, OpenRouter for non-confidential work) behind a self-run LiteLLM gateway.
 
 This repo is a **system design**, not an implementation: a take-home for a principal engineer role. It contains the design, the decisions behind it, the contracts a team would build against, a threat model, a runnable cost model and an eval suite.
 
@@ -20,7 +20,7 @@ This repo is a **system design**, not an implementation: a take-home for a princ
 | Secrets | OpenBao injects at runtime; none in code, sandbox or prompts |
 | Dependencies | Allowlisted Verdaccio registry only; no public npm, no CDN scripts |
 | Running untrusted code | Kata microVM per sandbox, Cilium egress to the registry only |
-| Model and data sovereignty | Open-weight models on our own GPUs; no third-party processor |
+| Model data handling | Managed LLM APIs under the enterprise agreement, routed by data classification in LiteLLM; Confidential and PII never reach OpenRouter |
 
 So a wrong LLM output stays a quality problem and never becomes a security incident.
 
@@ -44,10 +44,10 @@ flowchart TB
         OPA["OPA<br/>publish tiers"]
     end
 
-    subgraph AIL["AI layer - own GPUs"]
+    subgraph AIL["AI layer - managed APIs"]
         direction LR
         LIT["LiteLLM<br/>budgets · routing"]
-        VLLM["vLLM + llm-d<br/>open-weight models"]
+        PROV["Azure AI Foundry (AWS: Bedrock)<br/>OpenRouter: non-confidential only"]
     end
 
     subgraph SBL["Untrusted layer"]
@@ -58,14 +58,14 @@ flowchart TB
     subgraph DL["Data layer"]
         direction LR
         PG[("CloudNativePG<br/>+ PostgREST")]
-        CEPH[("Ceph RGW<br/>apps · backups · weights")]
+        CEPH[("Ceph RGW<br/>apps · backups")]
         GIT[("Forgejo<br/>repo per app")]
         BAO[("OpenBao<br/>secrets")]
     end
 
     subgraph SHL["Supply chain + ship"]
         direction LR
-        REG[("Verdaccio + Harbor<br/>allowlisted packages, models")]
+        REG[("Verdaccio + Harbor<br/>allowlisted packages, images")]
         TEK["Tekton + Chains<br/>clean build · gates · sign"]
     end
 
@@ -83,7 +83,7 @@ flowchart TB
 |---|---|
 | **Gateway** | Every request is authenticated (OIDC via Keycloak, federated to Entra ID) before it reaches the builder, a preview or a published app. CSP is set here. |
 | **Platform** | The builder UI (Next.js), Temporal workflows for agent turns, publish and app lifecycle, the spec compiler, and OPA tier policies. |
-| **AI** | Open-weight router and coder models served by vLLM + llm-d on our own GPUs, behind LiteLLM. No third-party processor. |
+| **AI** | Router and coder models consumed as managed APIs (Azure AI Foundry; AWS: Bedrock; OpenRouter for non-confidential work), all through a self-run LiteLLM gateway that enforces budgets, failover and classification-based routing. |
 | **Untrusted** | Generated code runs in a Kata microVM per project (agent-sandbox), with network egress to the internal registry only. |
 | **Data** | CloudNativePG (platform DB and a schema per app), PostgREST data API with RLS, Ceph object storage, Forgejo repo per app, OpenBao secrets, Valkey streams. |
 | **Supply chain + ship** | Allowlisted Verdaccio and Harbor registries; Tekton rebuilds every publish from source, runs the security gates and signs it (Chains + cosign). |
@@ -106,9 +106,6 @@ flowchart LR
         WRK["Temporal workers<br/>agent loop, publish, lifecycle"]
         OPA["OPA<br/>tier + approval policy"]
         LLMGW["LiteLLM gateway"]
-        subgraph GPU["GPU node pool - ND H100 v5 (AWS: p5)"]
-            VLLM["vLLM + llm-d<br/>coder + router models"]
-        end
         subgraph SBX["Sandbox node pool - Kata microVMs"]
             S1["agent-sandbox<br/>per project: files + Vite"]
         end
@@ -118,17 +115,21 @@ flowchart LR
         PG[("CloudNativePG<br/>platform DB, Temporal DB")]
         APPDB[("CloudNativePG fleet<br/>schema per app")]
         GIT[("Forgejo<br/>repo per app")]
-        CEPH[("Ceph RGW<br/>apps/{id}/{version}/, backups, weights")]
+        CEPH[("Ceph RGW<br/>apps/{id}/{version}/, backups")]
         BAO[("OpenBao")]
         TEK["Tekton + Chains<br/>clean builds, provenance"]
-        REG[("Verdaccio + Harbor<br/>allowlisted packages, images, models")]
+        REG[("Verdaccio + Harbor<br/>allowlisted packages, images")]
+    end
+
+    subgraph EXT["Managed LLM APIs - enterprise agreement"]
+        PROV["Azure AI Foundry (AWS: Bedrock)<br/>OpenRouter: non-confidential only"]
     end
 
     UI --> GW --> BFF
     GW --- KC
     BFF --> TMP --> WRK
     WRK --> VK --> BFF
-    WRK --> LLMGW --> VLLM
+    WRK --> LLMGW -->|"private endpoint, routed by classification"| PROV
     WRK --> S1
     WRK --> OPA
     WRK --> PG
@@ -171,10 +172,10 @@ Every diagram in the repo (27), grouped by document. Links jump to the heading a
 | 13 | [Schema changes on live data](docs/design.md#schema-changes-on-live-data) | [8. App data service](docs/design.md#8-app-data-service) | Flowchart | Spec diff → Atlas plan → confirm destructive changes → backup → apply |
 | 14 | [Trust boundaries](docs/design.md#trust-boundaries) | [9. Security](docs/design.md#9-security-containing-the-attack-vectors) | Flowchart | Trusted, model, untrusted, supply-chain and publish zones; what each may reach |
 | 15 | [Supply chain pipeline (the internal-registry approach)](docs/design.md#supply-chain-pipeline-the-internal-registry-approach) | [9. Security](docs/design.md#9-security-containing-the-attack-vectors) | Flowchart | npm packages and model weights from ingest to signed, hosted artifact |
-| 16 | [Generation ladder: stop at the cheapest rung that works](docs/design.md#generation-ladder-stop-at-the-cheapest-rung-that-works) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Flowchart | Rungs 1-4 from template instantiation to from-scratch, with fix loop |
-| 17 | [Rung 2 in detail: the model writes a spec, not code](docs/design.md#rung-2-in-detail-the-model-writes-a-spec-not-code) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Sequence | Router emits a JSON spec, generators write ~80% of the code |
-| 18 | [Convert any app into a template](docs/design.md#convert-any-app-into-a-template) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Flowchart | Sanitize, parameterize, extract generators, gate, review, publish |
-| 19 | [Prefix cache layout (order matters)](docs/design.md#prefix-cache-layout-order-matters) | [10. Cost](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Flowchart | Prompt layers from most to least shared for vLLM prefix caching |
+| 16 | [Generation ladder: stop at the cheapest rung that works](docs/design.md#generation-ladder-stop-at-the-cheapest-rung-that-works) | [10. Cost](docs/design.md#10-cost-template-first-generation) | Flowchart | Rungs 1-4 from template instantiation to from-scratch, with fix loop |
+| 17 | [Rung 2 in detail: the model writes a spec, not code](docs/design.md#rung-2-in-detail-the-model-writes-a-spec-not-code) | [10. Cost](docs/design.md#10-cost-template-first-generation) | Sequence | Router emits a JSON spec, generators write ~80% of the code |
+| 18 | [Convert any app into a template](docs/design.md#convert-any-app-into-a-template) | [10. Cost](docs/design.md#10-cost-template-first-generation) | Flowchart | Sanitize, parameterize, extract generators, gate, review, publish |
+| 19 | [Prompt cache layout (order matters)](docs/design.md#prompt-cache-layout-order-matters) | [10. Cost](docs/design.md#10-cost-template-first-generation) | Flowchart | Prompt layers from most to least shared for vLLM prefix caching |
 | 20 | [Publish pipeline (a Temporal workflow)](docs/design.md#publish-pipeline-a-temporal-workflow) | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Sequence | OPA tier, Tekton build and gates, approvals, migration, atomic route switch |
 | 21 | [Lifecycle (Temporal schedules drive it)](docs/design.md#lifecycle-temporal-schedules-drive-it) | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | State machine | Draft, published, flagged, archived, handover, ejected |
 | 22 | [Phases (gated on exit criteria, not dates)](docs/design.md#phases-gated-on-exit-criteria-not-dates) | [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Flowchart | Spike → pilot → expand → firm-wide, with exit criteria |
@@ -199,9 +200,9 @@ Every diagram in the repo (27), grouped by document. Links jump to the heading a
 | | |
 |---|---|
 | Design point | 20k builders · 2k daily active · ~200 concurrent sessions · ~5k published apps (10× headroom) |
-| GPU fleet, year 1 | **18 GPUs, ~$0.95M/yr** (the HA floor; a per-token API would be ~$0.17M) |
-| GPU fleet, 10× scale | 58 GPUs with templates vs 138 without: **templates save ~$4.2M/yr** |
-| Break-even vs per-token API | ~11,500 output tokens/s per coder replica (benchmarked in the spike) |
+| LLM spend, year 1 | **~$0.17M/yr** template-first (~$6.90 per daily-active builder per month) vs ~$0.43M without templates |
+| LLM spend, 10× scale | ~$1.7M/yr with templates vs ~$4.3M without: **templates save ~$2.6M/yr** |
+| Prompt caching | Worth ~$92k/yr in year 1 (~$0.26M without it) |
 | SLOs | Preview p50 < 10s on template paths · ≥ 90% generation success · 99.9% published apps |
 
 All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assumption and rerun.
@@ -213,7 +214,7 @@ All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assum
 | 5 minutes | This README + [design.md §0 Summary](docs/design.md#0-summary) (trade-off, decisions, OSS stack table) |
 | 30 minutes | [docs/design.md](docs/design.md) §4-13 (architecture, agent, sandbox, data, security, cost, lifecycle, SLOs, rollout) |
 | A security hat on | [docs/threat-model.md](docs/threat-model.md) (STRIDE per trust boundary) + design.md §9 |
-| An architect hat on | [docs/adr/](docs/adr/README.md) (14 decisions, with superseded ones kept) + [contracts/](contracts/) |
+| An architect hat on | [docs/adr/](docs/adr/README.md) (15 decisions, with superseded ones kept) + [contracts/](contracts/) |
 | A finance hat on | `python3 cost-model/cost_model.py` |
 | A preference for pictures | [Diagram index](#diagram-index): all 27 diagrams, one click each |
 | A preference for clicking | [Interactive explorer](https://akbarsha03.github.io/keystone/): zoom from concepts to components to flows |
@@ -229,14 +230,14 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [0. Summary](docs/design.md#0-summary) | The one idea, principles, scale assumptions, the open-source trade-off, key decisions with rejected alternatives, full OSS stack table with Azure (AWS) equivalents |
 | [4. Product and users](docs/design.md#4-product-and-users) | Personas (non-technical builders, engineers), scope, core user journey |
 | [5. Architecture](docs/design.md#5-architecture) | Layered overview, container view, durable request lifecycle (Temporal), platform data model, deployment stamps |
-| [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Router and coder models on vLLM + llm-d, LiteLLM, agent loop, failure path, LLM resilience, promptfoo eval gate |
+| [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Router and coder models as managed APIs (Foundry, Bedrock, OpenRouter) behind LiteLLM, classification-based routing, agent loop, failure path, LLM resilience, promptfoo eval gate |
 | [7. Sandbox and preview](docs/design.md#7-sandbox-and-preview) | agent-sandbox + Kata microVMs, warm pool sizing, Cilium egress, preview path on a separate domain |
 | [8. App data service](docs/design.md#8-app-data-service) | PostgREST over schema per app, per-app token binding, RLS and column grants, spec compiler + Atlas migrations |
 | [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Trust boundaries, 16 attack vectors and controls, supply-chain pipeline for packages and model weights |
-| [10. Cost: template-first generation on our own GPUs](docs/design.md#10-cost-template-first-generation-on-our-own-gpus) | Generation ladder, template library, prefix-cache layout, cost levers, GPU fleet size and annual cost |
+| [10. Cost: template-first generation](docs/design.md#10-cost-template-first-generation) | Generation ladder, template library, prompt-cache layout, cost levers, annual token spend |
 | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Publish tiers T0-T3 (OPA), publish workflow (Tekton + Chains), shared app host, app lifecycle and eject |
 | [12. Observability and SLOs](docs/design.md#12-observability-and-slos) | SLOs and telemetry (OpenTelemetry, Prometheus, Jaeger, OpenSearch, Langfuse) |
-| [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Spike, pilot, expand, firm-wide phases with exit criteria; team of ~12 |
+| [13. Rollout, team and phasing](docs/design.md#13-rollout-team-and-phasing) | Spike, pilot, expand, firm-wide phases with exit criteria; team of ~10 |
 | [14. Risks and open questions](docs/design.md#14-risks-and-open-questions) | Risks with impact and mitigation |
 | [15. Out of scope (v1)](docs/design.md#15-out-of-scope-v1) | What v1 deliberately leaves out |
 
@@ -255,7 +256,7 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | ADR | Decision | Status |
 |---|---|---|
 | [0001](docs/adr/0001-self-host-on-azure.md) | Self-host Keystone in the firm's Azure tenant | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
-| [0002](docs/adr/0002-claude-via-microsoft-foundry.md) | Use Claude through Microsoft Foundry | Superseded by [ADR-0012](docs/adr/0012-self-hosted-open-weight-llm.md) |
+| [0002](docs/adr/0002-claude-via-microsoft-foundry.md) | Use Claude through Microsoft Foundry | Superseded by [ADR-0012](docs/adr/0012-self-hosted-open-weight-llm.md); intent revived in [ADR-0015](docs/adr/0015-managed-llm-apis.md) |
 | [0003](docs/adr/0003-aca-dynamic-sessions-sandbox.md) | Run generated code in ACA dynamic sessions | Superseded by [ADR-0013](docs/adr/0013-agent-sandbox-kata.md) |
 | [0004](docs/adr/0004-shared-data-service.md) | Shared data service: schema per app, entity API, RLS | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
 | [0005](docs/adr/0005-spec-driven-migrations.md) | Platform generates migrations from spec diffs | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
@@ -264,10 +265,11 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [0008](docs/adr/0008-git-repo-per-app.md) | Version every app in its own git repo | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
 | [0009](docs/adr/0009-durable-agent-runs.md) | Run agent loops as durable queued jobs | Superseded by [ADR-0014](docs/adr/0014-temporal-durable-workflows.md) |
 | [0010](docs/adr/0010-deployment-stamps.md) | One deployment stamp per geography | Amended by [ADR-0011](docs/adr/0011-open-source-first-stack.md) |
-| [0011](docs/adr/0011-open-source-first-stack.md) | Open-source-first stack | Accepted |
-| [0012](docs/adr/0012-self-hosted-open-weight-llm.md) | Self-host open-weight models | Accepted |
+| [0011](docs/adr/0011-open-source-first-stack.md) | Open-source-first stack | Amended by [ADR-0015](docs/adr/0015-managed-llm-apis.md) (except the LLM) |
+| [0012](docs/adr/0012-self-hosted-open-weight-llm.md) | Self-host open-weight models | Superseded by [ADR-0015](docs/adr/0015-managed-llm-apis.md) |
 | [0013](docs/adr/0013-agent-sandbox-kata.md) | Run generated code in agent-sandbox + Kata microVMs | Accepted |
 | [0014](docs/adr/0014-temporal-durable-workflows.md) | Temporal for durable agent runs, publish and lifecycle | Accepted |
+| [0015](docs/adr/0015-managed-llm-apis.md) | Consume LLMs as managed APIs (Azure AI Foundry, AWS Bedrock, OpenRouter) behind LiteLLM | Accepted |
 
 ### Contracts, models and evals
 
@@ -278,7 +280,7 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [contracts/agent-tools.json](contracts/agent-tools.json) | The 6 tools the coder model can call (OpenAI-compatible, via LiteLLM), with server-side validation rules |
 | [contracts/sandbox.ts](contracts/sandbox.ts) | Thin sandbox interface over agent-sandbox + Kata (E2B fallback) |
 | [contracts/template.schema.json](contracts/template.schema.json) | Template manifest (`template.json`) that drives matching, parameters and generators |
-| [cost-model/cost_model.py](cost-model/cost_model.py) | Runnable model: scale → GPU fleet → $/year, compared with a per-token API; self-checking |
+| [cost-model/cost_model.py](cost-model/cost_model.py) | Runnable model: scale → tokens per rung → $/year, with the value of templates and prompt caching; self-checking |
 | [evals/promptfooconfig.yaml](evals/promptfooconfig.yaml) | promptfoo eval suite: template/rung, migrations, safety cases and the merge gate |
 | [prototype/keystone-explorer.html](prototype/keystone-explorer.html) | Interactive zoomable system design, single HTML file; published at [akbarsha03.github.io/keystone/](https://akbarsha03.github.io/keystone/) |
 | [prototype/zoom-explorer.html](prototype/zoom-explorer.html) | The same zoom UX on mock data, kept as the interaction prototype |
@@ -295,7 +297,9 @@ Every page in the repo, with what you'll find there. Section links jump straight
 
 ## What we build vs what we adopt
 
-**Adopted (open source):** Kubernetes, Cilium, Envoy Gateway, Keycloak, vLLM, llm-d, LiteLLM, Temporal, Valkey, CloudNativePG, PostgREST, Atlas, OPA, agent-sandbox, Kata Containers, Rook-Ceph, OpenBao, Forgejo, Verdaccio, Harbor, Tekton + Chains, cosign, Semgrep, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype, ModelScan, OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse, promptfoo, Plop, ts-morph, Next.js, Argo CD, OpenTofu.
+**Adopted (open source):** Kubernetes, Cilium, Envoy Gateway, Keycloak, LiteLLM, Temporal, Valkey, CloudNativePG, PostgREST, Atlas, OPA, agent-sandbox, Kata Containers, Rook-Ceph, OpenBao, Forgejo, Verdaccio, Harbor, Tekton + Chains, cosign, Semgrep, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype, OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse, promptfoo, Plop, ts-morph, Next.js, Argo CD, OpenTofu.
+
+**Consumed as managed APIs (not self-run):** the LLMs: Azure AI Foundry, AWS Bedrock, OpenRouter (non-confidential only).
 
 **Built (the product):** Temporal workflows (agent turn, publish, lifecycle), the spec compiler, the agent tools, Rego policies, the template catalog with generators and context cards, and the builder UI.
 
@@ -311,4 +315,4 @@ Everything here is checked, not just written:
 
 ## Status
 
-Design accepted for presentation (2026-12-21). Next: a ~4-week spike on the biggest risks (Kata + Cilium egress lockdown, PostgREST + RLS pen test, open-weight model bake-off, vLLM throughput per replica), then a pilot with one business unit, per [design.md §13](docs/design.md#13-rollout-team-and-phasing).
+Design accepted for presentation (2026-12-21). Next: a ~4-week spike on the biggest risks (Kata + Cilium egress lockdown, PostgREST + RLS pen test, model bake-off across providers, provider quota and failover), then a pilot with one business unit, per [design.md §13](docs/design.md#13-rollout-team-and-phasing).

@@ -23,8 +23,8 @@ flowchart LR
         PUB[Publish service]
         DS[PostgREST]
     end
-    subgraph B3["TB3: Model serving (in-cluster)"]
-        LLM["LiteLLM → vLLM + llm-d<br/>pinned open-weight models"]
+    subgraph B3["TB3: Model providers (external, enterprise agreement)"]
+        LLM["LiteLLM → Azure AI Foundry · Bedrock<br/>(OpenRouter: non-confidential only)"]
     end
     subgraph B4["TB4: Sandbox (untrusted code)"]
         SBX["agent-sandbox<br/>Kata microVM"]
@@ -58,17 +58,17 @@ flowchart LR
 | D | One user floods generation | Per-user quotas, concurrency limit at the queue, token budget per request (V13) |
 | E | Builder approves their own T2/T3 app | Approver must be a different identity from the builder; T3 needs security/CoE group membership |
 
-### 2. Platform → model serving (workers → LiteLLM → vLLM)
+### 2. Platform → model providers (workers → LiteLLM → managed APIs)
 
 | STRIDE | Threat | Control |
 |---|---|---|
-| S | A workload other than the workers calls the models | LiteLLM requires per-service keys from OpenBao; Cilium allows only worker and eval namespaces to reach it; vLLM reachable only from LiteLLM |
+| S | A workload other than the workers calls the models, or provider keys leak | LiteLLM requires per-service keys from OpenBao; Cilium allows only worker and eval namespaces to reach it; only LiteLLM holds provider credentials (workload identity / short-lived keys) and only LiteLLM may egress to provider endpoints; sandboxes can't reach any LLM endpoint |
+| S | Traffic to the provider is intercepted or redirected | Private endpoints (Azure Private Link; AWS: PrivateLink) for Foundry and Bedrock; TLS to OpenRouter with FQDN-pinned egress |
 | T | **Prompt injection** in user text, files, package docs or data rows steers the agent | Tools only touch the project's own sandbox; no shell, network, SQL or cross-project tool exists; every tool argument validated server-side (V6, contracts/agent-tools.json) |
-| T | **Poisoned or backdoored model weights**; pickle files execute code on load | safetensors only, ModelScan, hash-pinned in Harbor, licence review, promotion only through the eval suite incl. safety cases (V15) |
-| I | Prompts and code retained outside the firm | Eliminated: no third-party processor. Langfuse logs stay in the stamp with retention limits (V11) |
-| I | One user's prompt leaks into another's output via shared KV cache | vLLM prefix cache only reuses identical token prefixes; per-project layers (4-6) never shared across projects |
-| D | GPU saturation or replica failure | Two replicas minimum, llm-d routing, LiteLLM queue + per-user budgets, degrade-by-rung (ADR-0012) |
-| E | Compromise of a GPU node | GPU node pool runs only vLLM; no sandbox or platform pods; Kubernetes node isolation + Gatekeeper policies |
+| T | **Provider changes model behaviour** or a model is steered to emit malicious code | Model versions pinned; every change through the eval suite incl. safety cases and a 5% canary; generated code stays untrusted (sandbox, gates, signed clean builds) (V15) |
+| I | **Prompts and code retained, trained on, or processed out of region** by a provider | Enterprise agreement (no training on our data), deployments pinned to the stamp's region / data zone; **classification-based routing**: OPA decides the allowed providers, LiteLLM enforces it, Confidential and PII never reach OpenRouter; no secrets in prompts; Langfuse logs stay in the stamp with retention limits (V11) |
+| I | One user's prompt leaks into another's output via the provider prompt cache | Provider caches match only identical prefixes within our account; per-project layers (4-6) are never shared across projects |
+| D | Provider outage, rate limiting or quota exhaustion; runaway spend | LiteLLM fails over Foundry ↔ Bedrock, queues with an ETA, per-user and per-BU budgets; reserved quota; degrade by rung (ADR-0015) |
 
 ### 3. Platform → sandbox (workers → agent-sandbox)
 
@@ -76,7 +76,7 @@ flowchart LR
 |---|---|---|
 | T | Model writes outside the workspace (path traversal) | Path must resolve inside /workspace and a template extension point; checked by worker and sandbox |
 | E | **Sandbox escape** to the host | Kata microVM per sandbox (own kernel), non-root, read-only rootfs except /workspace, resource limits, dedicated node pool (V4, ADR-0013) |
-| I | **Exfiltration / SSRF** from generated code to internal services, GPU nodes or metadata IP | Cilium default-deny egress with FQDN allowlist (DNS + registry only); metadata and RFC1918 blocked (V5). **Spike to verify before pilot.** |
+| I | **Exfiltration / SSRF** from generated code to internal services, LLM endpoints or metadata IP | Cilium default-deny egress with FQDN allowlist (DNS + registry only); metadata and RFC1918 blocked (V5). **Spike to verify before pilot.** |
 | D | Fork bomb, crypto mining | CPU/RAM/disk/time limits, idle timeout, per-user session caps (V13) |
 | E | Free-form commands | Only allowlisted commands (`AllowedCommand` in contracts/sandbox.ts) |
 
@@ -129,4 +129,4 @@ flowchart LR
 | Logic bugs in generated apps (wrong calculation, wrong workflow) | Can't be caught by gates; owner accountability via tiers | Owner, failure queue, user feedback |
 | Allowlisted package turns malicious between scans | Window limited by quarantine + continuous re-scan | Registry alerts, SBOM lookup of affected apps |
 | Insider with legitimate T3 access exports data via a built app | Same risk as any internal tool with that access | DLP, audit to SIEM, data API rate anomalies |
-| Unpatched self-run component (Postgres, Ceph, OpenBao, Keycloak, vLLM) | We chose to run them (ADR-0011) | Renovate + Argo CD, Trivy in Harbor, monthly patch window (V16) |
+| Unpatched self-run component (Postgres, Ceph, OpenBao, Keycloak, LiteLLM) | We chose to run them (ADR-0011) | Renovate + Argo CD, Trivy in Harbor, monthly patch window (V16) |

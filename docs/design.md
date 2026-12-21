@@ -1,8 +1,8 @@
 # Keystone: System Design
 
 > Take-home design for EY (principal engineer). **Keystone** is an internal-only, enterprise AI app builder in the style of Lovable: employees describe an internal tool in chat and get a working, governed, hosted app.
-> Not public. **Fully open-source stack, including the LLM**, running in the firm's own tenant.
-> Date: 2026-12-21 · Infrastructure: **Azure**, with the AWS equivalent in brackets as `(AWS: …)` wherever a cloud resource is named. Everything above the VM layer is open source and identical on both.
+> Not public. **Open-source stack in the firm's own tenant; LLMs consumed as managed APIs** (Azure AI Foundry, AWS Bedrock, OpenRouter for non-confidential work) behind a self-run LiteLLM gateway.
+> Date: 2026-12-21 · Infrastructure: **Azure**, with the AWS equivalent in brackets as `(AWS: …)` wherever a cloud resource is named. Everything above the VM layer is open source and identical on both; the LLM is a managed API on either.
 
 ---
 
@@ -15,9 +15,9 @@
 ### Design principles
 
 1. **Model is untrusted, and so is the builder's judgment about code.** Builders are non-technical, so every safety property is enforced by the platform, never by review of generated code.
-2. **Cheapest token is the one never generated.** Templates and deterministic generators first; LLM writes the delta. With self-hosted models this saves GPUs, not invoices.
-3. **Templates do four jobs:** lower cost, higher quality (tested base), resilience (rungs 1-2 work with no LLM) and a hedge against open-weight model quality (the more the generator writes, the less the model matters).
-4. **Open source end to end; build only the product.** Every commodity layer is a proven OSS project. Custom code is limited to what makes Keystone Keystone: the orchestrator workflows, the spec compiler, the tools, the policies, the templates.
+2. **Cheapest token is the one never generated.** Templates and deterministic generators first; LLM writes the delta. With per-token APIs every avoided token is money saved.
+3. **Templates do four jobs:** lower cost, higher quality (tested base), resilience (rungs 1-2 work with no LLM) and a hedge against model and price changes (the more the generator writes, the less the model matters).
+4. **Open source for what we run, managed APIs for what we can't; build only the product.** Every commodity layer we operate is a proven OSS project; models are consumed, never hosted. Custom code is limited to what makes Keystone Keystone: the orchestrator workflows, the spec compiler, the tools, the policies, the templates.
 5. **Measured gates, not dates.** Rollout phases, model changes and template changes all pass numeric exit criteria.
 
 ### Scale assumptions (design point)
@@ -30,25 +30,27 @@
 | Published apps | ~5k | 10× |
 | AI turns per day | ~16k (2k builders × ~8 turns) | 10× |
 
-About 1% of Lovable's sandbox scale (20k concurrent). A modest warm pool and a two-replica model fleet cover year 1.
+About 1% of Lovable's sandbox scale (20k concurrent). A modest warm pool and reserved API quota cover year 1.
 
-### Why fully open source (the trade-off, stated plainly)
+### Open source for the platform, managed APIs for the model
+
+We run every layer of the platform on open source. We do **not** run models: a GPU fleet (quota, serving, model bake-offs, an ML-infrastructure team) is not something we can operate, so the LLM is a managed per-token API behind our own LiteLLM gateway.
 
 | We gain | We pay |
 |---|---|
-| **Full sovereignty**: no third-party processor sees code, prompts or data. Air-gappable. | **~$0.95M/yr of GPUs** in year 1 vs ~$0.17M/yr for the same volume on a per-token API (§10) |
-| **Portability**: same Helm charts on Azure, AWS or on-prem; the cloud becomes a commodity | **We run stateful systems** (Postgres, object storage, secrets, workflows): +3-4 engineers (§13) |
-| **Pinned, auditable models**: weights don't change under us; every upgrade goes through the eval gate | **Model quality risk**: open-weight coders trail frontier APIs on long multi-file edits; templates and evals mitigate (§6) |
-| **Idle GPUs are free capacity**: evals, embeddings and template harvesting run off-peak at no marginal cost | **GPU supply**: H100-class quota must be secured per region |
+| **No GPU fleet**: ~$0.17M/yr of tokens in year 1 instead of a ~$0.95M/yr GPU floor, and no ML-infrastructure team | **A processor sees prompts and code**: covered by the enterprise agreement (no training on our data, private endpoints, region pinned); Confidential and PII never go to OpenRouter |
+| **Frontier model quality** on long multi-file edits, and new models as soon as providers ship them | **Provider dependence**: outages, rate limits and deprecations on their schedule; LiteLLM fails over Foundry ↔ Bedrock |
+| **Pay per use**: cost follows turns, and every token a template avoids is money saved | **Cost scales with usage**: LiteLLM budgets per user, route and BU; templates and prompt caching are the main levers (§10) |
+| **Portability kept**: one OpenAI-compatible API through LiteLLM; switching provider is config | **We still run stateful systems** (Postgres, object storage, secrets, workflows): +2 engineers (§13) |
 
-Decision owner: product. Recorded in [ADR-0011](adr/0011-open-source-first-stack.md) and [ADR-0012](adr/0012-self-hosted-open-weight-llm.md).
+Decision owner: product. Recorded in [ADR-0011](adr/0011-open-source-first-stack.md) and [ADR-0015](adr/0015-managed-llm-apis.md), which supersedes the earlier self-hosted plan ([ADR-0012](adr/0012-self-hosted-open-weight-llm.md)).
 
 ### Key decisions and alternatives rejected
 
 | Area | Decision | Rejected | Why |
 |---|---|---|---|
-| Stack | **Open source on Kubernetes**; Azure supplies VMs, disks, network (AWS: same) | Managed PaaS per layer | Sovereignty and portability, chosen over lower ops load |
-| LLM | **Self-hosted open-weight models** on vLLM + llm-d, behind LiteLLM | Claude via Foundry (AWS: Bedrock) | No third-party processor; pinned models. Costs more (§10) |
+| Stack | **Open source on Kubernetes**; Azure supplies VMs, disks, network (AWS: same) | Managed PaaS per layer | Portability and no per-layer lock-in, chosen over lower ops load |
+| LLM | **Managed APIs**: Azure AI Foundry primary, AWS Bedrock failover, OpenRouter for non-confidential work, all behind self-run LiteLLM | Self-hosted open-weight models (ADR-0012); one provider called directly | We can't operate a GPU fleet; frontier quality, per-token cost, cross-provider failover (§6) |
 | Sandbox | **agent-sandbox + Kata Containers** (microVM per sandbox) | ACA dynamic sessions (managed); self-hosted E2B (fallback) | K8s-native, portable, OSS; E2B self-host is GCP/AWS-first |
 | Agent runtime | **Temporal** durable workflows | Queue + hand-written checkpoints; agent loop in route handlers | Resume, retries, timers and multi-day approvals for free |
 | App data API | **PostgREST**: schema per app, JWT claims → Postgres roles → RLS | Custom data service; DB per app; shared tables | Exactly the pattern we designed, already built and battle-tested |
@@ -72,9 +74,9 @@ Everything in the first two columns is identical on any cloud; only the last col
 | Network policy, egress | **Cilium** (Apache-2) FQDN egress policies, Hubble | VNet + NSGs (AWS: VPC + security groups) |
 | Gateway, ingress | **Envoy Gateway** (Apache-2), Gateway API | Internal Load Balancer (AWS: internal NLB) |
 | Identity broker | **Keycloak** (Apache-2), federated to the corporate IdP | Entra ID upstream (AWS: IAM Identity Center) |
-| LLM serving | **vLLM** (Apache-2) + **llm-d** (Apache-2, prefix-cache-aware routing), NVIDIA GPU Operator | ND H100 v5 nodes (AWS: p5 instances) |
+| LLM providers (managed, not self-run) | Consumed as APIs; **OpenRouter** for non-confidential work and bake-offs | Azure AI Foundry, private endpoint (AWS: Bedrock, PrivateLink) |
 | LLM gateway | **LiteLLM** (MIT core) | — |
-| Models | Open-weight coder + small router model, permissive licenses, chosen by the eval suite | Weights in Harbor |
+| Models | Frontier coding model + small fast router model, chosen by the eval suite, pinned by provider model version | Deployed in the stamp's region / data zone |
 | Durable workflows | **Temporal** (MIT) | on CloudNativePG |
 | Streaming | **Valkey** (BSD) streams | — |
 | Postgres | **CloudNativePG** (Apache-2), Barman backups + PITR | Premium SSD v2 disks (AWS: gp3/io2 EBS) |
@@ -86,9 +88,9 @@ Everything in the first two columns is identical on any cloud; only the last col
 | Secrets | **OpenBao** (MPL-2) + External Secrets Operator | Unseal via HSM (optional: Key Vault / AWS KMS) |
 | Git | **Forgejo** (GPL-3) | — |
 | npm registry | **Verdaccio** (MIT) + allowlist plugin | — |
-| Container + model registry | **Harbor** (Apache-2) with Trivy | — |
+| Container registry | **Harbor** (Apache-2) with Trivy | — |
 | Build, provenance | **Tekton Pipelines + Chains** (Apache-2), **cosign** | — |
-| Security gates | Semgrep CE, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype, ModelScan | — |
+| Security gates | Semgrep CE, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype | — |
 | Metrics, traces, logs | **OpenTelemetry**, Prometheus, Jaeger, OpenSearch (Apache-2); Grafana (AGPL, unmodified) | — |
 | SIEM | **OpenSearch Security Analytics**, forwarded to the firm's SOC | (AWS: Security Hub, if the SOC lives there) |
 | LLM tracing | **Langfuse** (MIT core) | — |
@@ -99,6 +101,8 @@ Everything in the first two columns is identical on any cloud; only the last col
 **What stays custom (the product):** Temporal workflow and activity code (the agent loop, publish, lifecycle), the **spec compiler** (entity spec → SQL schema, RLS policies, grants, PostgREST config, Atlas desired state), the agent tools, Rego policies, the template catalog with its generators and context cards, and the builder UI.
 
 **Not replaced:** the corporate identity provider (Entra ID). It is the firm's system of record for people; Keycloak federates to it.
+
+**Not self-hosted:** the LLM. Models are managed APIs ([ADR-0015](adr/0015-managed-llm-apis.md)); LiteLLM is the only thing we run on that path.
 
 ---
 
@@ -117,7 +121,7 @@ Everything in the first two columns is identical on any cloud; only the last col
 Consequences of that choice:
 - Every safety property is a platform guarantee (login, data access, secrets, dependencies).
 - Failures are never shown raw: the user sees a working last version and a plain-language message (§6).
-- Templates cover the ~10 recurring internal app types, which is what keeps GPU count and quality under control (§10).
+- Templates cover the ~10 recurring internal app types, which is what keeps token spend and quality under control (§10).
 
 ### Scope
 
@@ -162,10 +166,10 @@ flowchart TB
         OPA["OPA<br/>publish tiers"]
     end
 
-    subgraph AIL["AI layer - own GPUs"]
+    subgraph AIL["AI layer - managed APIs"]
         direction LR
         LIT["LiteLLM<br/>budgets · routing"]
-        VLLM["vLLM + llm-d<br/>open-weight models"]
+        PROV["Azure AI Foundry (AWS: Bedrock)<br/>OpenRouter: non-confidential only"]
     end
 
     subgraph SBL["Untrusted layer"]
@@ -176,14 +180,14 @@ flowchart TB
     subgraph DL["Data layer"]
         direction LR
         PG[("CloudNativePG<br/>+ PostgREST")]
-        CEPH[("Ceph RGW<br/>apps · backups · weights")]
+        CEPH[("Ceph RGW<br/>apps · backups")]
         GIT[("Forgejo<br/>repo per app")]
         BAO[("OpenBao<br/>secrets")]
     end
 
     subgraph SHL["Supply chain + ship"]
         direction LR
-        REG[("Verdaccio + Harbor<br/>allowlisted packages, models")]
+        REG[("Verdaccio + Harbor<br/>allowlisted packages, images")]
         TEK["Tekton + Chains<br/>clean build · gates · sign"]
     end
 
@@ -214,9 +218,6 @@ flowchart LR
         WRK["Temporal workers<br/>agent loop, publish, lifecycle"]
         OPA["OPA<br/>tier + approval policy"]
         LLMGW["LiteLLM gateway"]
-        subgraph GPU["GPU node pool - ND H100 v5 (AWS: p5)"]
-            VLLM["vLLM + llm-d<br/>coder + router models"]
-        end
         subgraph SBX["Sandbox node pool - Kata microVMs"]
             S1["agent-sandbox<br/>per project: files + Vite"]
         end
@@ -226,17 +227,21 @@ flowchart LR
         PG[("CloudNativePG<br/>platform DB, Temporal DB")]
         APPDB[("CloudNativePG fleet<br/>schema per app")]
         GIT[("Forgejo<br/>repo per app")]
-        CEPH[("Ceph RGW<br/>apps/{id}/{version}/, backups, weights")]
+        CEPH[("Ceph RGW<br/>apps/{id}/{version}/, backups")]
         BAO[("OpenBao")]
         TEK["Tekton + Chains<br/>clean builds, provenance"]
-        REG[("Verdaccio + Harbor<br/>allowlisted packages, images, models")]
+        REG[("Verdaccio + Harbor<br/>allowlisted packages, images")]
+    end
+
+    subgraph EXT["Managed LLM APIs - enterprise agreement"]
+        PROV["Azure AI Foundry (AWS: Bedrock)<br/>OpenRouter: non-confidential only"]
     end
 
     UI --> GW --> BFF
     GW --- KC
     BFF --> TMP --> WRK
     WRK --> VK --> BFF
-    WRK --> LLMGW --> VLLM
+    WRK --> LLMGW -->|"private endpoint, routed by classification"| PROV
     WRK --> S1
     WRK --> OPA
     WRK --> PG
@@ -262,7 +267,7 @@ sequenceDiagram
     participant T as Temporal
     participant W as Worker (activities)
     participant V as Valkey
-    participant L as LiteLLM → vLLM
+    participant L as LiteLLM → provider API
     participant S as Sandbox (Kata)
     participant G as Postgres + Forgejo
 
@@ -273,7 +278,7 @@ sequenceDiagram
     T->>W: activity: acquire sandbox (warm pool) or resume
     W->>L: router model: classify + select files
     loop agent loop (each tool call = one activity, retried by Temporal)
-        W->>L: coder model stream (shared prefix hits llm-d prefix cache)
+        W->>L: coder model stream (shared prefix hits the provider prompt cache)
         L-->>W: tool call (edit_file / add_dependency / update_entity_spec / run_check)
         W->>W: validate args (path, size, allowlist, spec semantics)
         W->>S: apply
@@ -311,7 +316,7 @@ erDiagram
 
 ### Deployment stamps (residency)
 
-One stamp = the whole stack above, **including the GPU fleet and model weights**, in one region. Apps, data, prompts and models never cross stamps. v1 ships one stamp; EU/APAC stamps follow the rollout. A thin global directory maps users to their home stamp. Because the LLM now lives inside the stamp, an LLM outage and a stamp outage are the same event: disaster recovery is a whole-stamp decision (warm standby stamp in a paired region, Postgres replicas + Ceph multisite), not an LLM-specific one.
+One stamp = the whole stack above in one region, calling **LLM deployments pinned to the same region or data zone** (Azure AI Foundry; AWS: Bedrock). Apps, data and prompts never cross stamps. v1 ships one stamp; EU/APAC stamps follow the rollout. A thin global directory maps users to their home stamp. LLM outages are handled inside the stamp: LiteLLM fails over Foundry ↔ Bedrock in the same geography. Disaster recovery is a whole-stamp decision (warm standby stamp in a paired region, Postgres replicas + Ceph multisite).
 
 ```mermaid
 flowchart TB
@@ -326,19 +331,27 @@ flowchart TB
 
 ## 6. Agent and LLM pipeline
 
-### Models and serving
+### Models and providers
 
-| Job | Model | Serving |
+| Job | Model | LiteLLM alias |
 |---|---|---|
-| Classify prompt, extract spec, pick template, select files, write titles, grade evals | **Router**: small open-weight model (≈7-32B) | vLLM, 1 GPU per replica |
-| Write and edit code | **Coder**: large open-weight coding model (MoE, FP8) | vLLM on one 8-GPU node per replica, llm-d routing |
-| Escalation after 2 failed fixes | **Best-of-3** with the coder at a higher reasoning budget; keep the first candidate that builds | Same fleet |
+| Classify prompt, extract spec, pick template, select files, write titles, grade evals | **Router**: small, fast, cheap model | `keystone-router` |
+| Write and edit code | **Coder**: frontier coding model | `keystone-coder` |
+| Escalation after 2 failed fixes | **Stronger model tier** (or a higher reasoning budget), one attempt | `keystone-escalate` |
 
-**Model selection is an eval decision, not a brand decision.** Candidates (permissively licensed open-weight coding families) run the full eval suite; the winner is pinned by weight hash. Licences are reviewed by the OSPO; only `safetensors` weights are accepted (no pickle), scanned with ModelScan and stored in Harbor as OCI artifacts.
+| Provider | Use | Data allowed |
+|---|---|---|
+| **Azure AI Foundry** (Azure OpenAI + partner models such as Claude) | Primary: private endpoint, deployment pinned to the stamp's region / data zone | All classifications |
+| **AWS Bedrock** | Failover from Foundry (and primary for an AWS stamp); PrivateLink | All classifications |
+| **OpenRouter** | Model bake-offs, evals, and T0-T1 work on Public / Internal data; data collection denied, zero-data-retention endpoints only | Public, Internal |
 
-**LiteLLM** in front gives one OpenAI-compatible API, model aliases (`keystone-coder`, `keystone-router`), per-user and per-route budgets, and request logs to Langfuse. Swapping a model is a config change plus an eval run.
+**Routing follows data classification.** Every request carries the project's classification; an OPA policy maps it to the allowed providers and LiteLLM enforces that per request. Confidential and PII / client-data projects can only reach Foundry or Bedrock under the enterprise agreement (no training on our data, private networking, region pinned).
 
-**llm-d** routes each request to the vLLM replica that already holds its prompt prefix in KV cache, so the shared prefix layers (§10) are prefilled once per replica instead of once per request.
+**Model selection is an eval decision, not a brand decision.** Candidate models run the full eval suite; the winner is pinned by provider model version. Provider deprecations follow the same path: new version → eval suite → 5% canary → rollout.
+
+**LiteLLM** (self-run, stateless) is the only path to any model: one OpenAI-compatible API, model aliases, per-user, per-route and per-BU budgets, fallbacks across providers, and request logs to Langfuse. Swapping a model or provider is a config change plus an eval run.
+
+**Prompt caching** is done by the provider: cached input is billed at a fraction of the input price, so the shared prefix layers (§10) are paid in full once per cache lifetime instead of on every request.
 
 Edit protocol (tool calling, OpenAI-compatible): `write_file`, `edit_file` (search/replace), `delete_file`, `add_dependency` (allowlist-checked), `update_entity_spec` (data model changes go through the spec, never SQL), `run_check`. Definitions in [contracts/agent-tools.json](../contracts/agent-tools.json). Every argument is validated server-side.
 
@@ -367,7 +380,7 @@ flowchart TD
 ```mermaid
 flowchart LR
     F["2 fix retries failed"] --> R["Silently roll back<br/>to last green version"]
-    R --> O{"Best-of-3 escalation<br/>keep first that builds"}
+    R --> O{"Escalate to a stronger<br/>model, one attempt"}
     O -- fixed --> OK["Commit, continue"]
     O -- "still failing" --> M["Plain-language message:<br/>what failed, what still works,<br/>suggested rephrase"]
     M --> Q["Failure queue<br/>prompt + template + errors"]
@@ -379,33 +392,33 @@ This is the in-house version of Lovable's internal "Stack Overflow" of problems 
 
 ### LLM resilience
 
-The models run inside our stamp, so the failure modes are ours:
+Models are external services, so their failure modes are the provider's; our job is to route around them:
 
 | Failure | Response |
 |---|---|
-| A GPU node or replica dies | Two replicas minimum per model; llm-d routes around; Temporal retries the activity |
-| Peak demand exceeds GPU capacity | Requests queue in LiteLLM with an honest ETA; rungs 1-2 skip the coder entirely |
-| Bad model upgrade | Weights are pinned by hash; rollback is a config change; upgrades are canaried (below) |
+| A provider or region degrades | LiteLLM fails over Foundry ↔ Bedrock (same model family where possible, otherwise the next model on the eval leaderboard); Temporal retries the activity |
+| Rate limit or quota exhausted | Reserved quota or provisioned throughput per region; requests queue in LiteLLM with an honest ETA; rungs 1-2 skip the coder entirely |
+| Model deprecated, or a bad new version | Model versions are pinned; rollback is a config change; upgrades are canaried (below) |
 | Whole stamp down | Stamp-level DR (§5) |
 
-**Degrade by rung:** rung 1 (instantiate), generators, visual edits, restore and publish need no coder model and keep working whenever the coder fleet is saturated or down.
+**Degrade by rung:** rung 1 (instantiate), generators, visual edits, restore and publish need no coder model and keep working whenever the coder model is rate-limited or down.
 
 ```mermaid
 flowchart LR
     REQ[Request] --> N{"Needs the coder?"}
     N -- "no: rung 1-2, visual edit,<br/>restore, publish" --> RUN["Runs on router + generators"]
-    N -- yes --> C{"Coder capacity<br/>available?"}
-    C -- yes --> CODE["llm-d → least-loaded<br/>prefix-warm replica"]
+    N -- yes --> C{"Coder provider<br/>available?"}
+    C -- yes --> CODE["LiteLLM → primary provider,<br/>fallback on error"]
     C -- no --> Q["Queue in LiteLLM,<br/>tell user ETA"]
 ```
 
 ### Quality: eval suite before every change
 
 - ~200 sanitized real prompts across the template catalog plus from-scratch cases, run with **promptfoo** ([evals/promptfooconfig.yaml](../evals/promptfooconfig.yaml)).
-- Runs in CI on every change to a prompt, knowledge file, template, tool schema, **model weights or serving config** (quantization, vLLM version).
+- Runs in CI on every change to a prompt, knowledge file, template, tool schema, **model version or provider**.
 - Scores: build passes, gates pass, spec match (router-model rubric grader), tokens per app, latency.
-- **Merge blocked on regression.** New model versions get a 5% canary via LiteLLM weighted routing, comparing success rate and GPU-seconds per completed app before full rollout.
-- Evals run **off-peak on idle GPUs** at no marginal cost, so the suite can be large and run nightly.
+- **Merge blocked on regression.** New model versions get a 5% canary via LiteLLM weighted routing, comparing success rate and cost per completed app before full rollout.
+- Evals run nightly through the providers' **batch APIs** at a discount, so the suite can stay large.
 - The failure queue feeds new eval cases, so every real failure becomes a regression test.
 
 ---
@@ -551,8 +564,8 @@ flowchart LR
         AUDIT[("Audit log<br/>OpenSearch → SOC")]
     end
 
-    subgraph AIB["Model boundary - in-cluster"]
-        LLM["vLLM + llm-d<br/>pinned open-weight models"]
+    subgraph AIB["Model boundary - external processor, enterprise agreement"]
+        LLM["Azure AI Foundry · Bedrock<br/>via LiteLLM, private endpoints"]
     end
 
     subgraph UNTRUSTED["Untrusted zone - generated code runs here"]
@@ -560,7 +573,7 @@ flowchart LR
     end
 
     subgraph SUPPLY["Controlled supply chain"]
-        REG["Verdaccio (npm) + Harbor<br/>(images, model weights)"]
+        REG["Verdaccio (npm) + Harbor<br/>(images)"]
         UI_LIB["@corp/ui design system"]
     end
 
@@ -575,7 +588,7 @@ flowchart LR
     PLAT -->|"files only"| SBX
     SBX -->|"egress: registry ONLY (Cilium)"| REG
     UI_LIB --> REG
-    SBX -. "blocked: internet, metadata IP,<br/>corp network, other sandboxes, GPU nodes" .-x X((deny))
+    SBX -. "blocked: internet, metadata IP,<br/>corp network, other sandboxes, LLM endpoints" .-x X((deny))
     PLAT -->|"source + lockfile, not sandbox image"| BUILDER
     BUILDER --> REG
     BUILDER -->|"signed artifact after gates"| HOST
@@ -590,19 +603,19 @@ flowchart LR
 | 1 | **Supply chain: malicious package** | Typosquat or compromised npm package runs code at install or runtime | Sandbox and builder reach **only Verdaccio**; public npm is proxied through it. **Allowlist** of vetted packages. `npm ci --ignore-scripts`. Lockfile with integrity hashes required, all entries resolving to the internal registry. **14-day quarantine** for new versions. OSV-Scanner + **GuardDog** malware heuristics on ingest; continuous re-scan. |
 | 2 | **Slopsquatting** (LLM invents a package name) | `npm install react-auth-helperz` pulls malware | No raw `npm install`; `add_dependency` tool checks the allowlist; version restricted to semver (no `npm:` aliases, git URLs, tarballs). Prefer `@corp/ui` + a fixed template. |
 | 3 | **CDN / remote script injection** | `<script src="https://unpkg.com/...">` bypasses the registry | Lint rejects external URLs in imports and `<script>`. Strict **CSP** (`script-src 'self'`) set at Envoy Gateway. Builder bundles everything. |
-| 4 | **Sandbox escape** | Generated code breaks out to the host | **Kata microVM per sandbox** (own kernel), not plain containers. Non-root, read-only rootfs except `/workspace`, seccomp, resource limits. One sandbox per project, never shared. Sandbox node pool separate from platform and GPU nodes. |
+| 4 | **Sandbox escape** | Generated code breaks out to the host | **Kata microVM per sandbox** (own kernel), not plain containers. Non-root, read-only rootfs except `/workspace`, seccomp, resource limits. One sandbox per project, never shared. Sandbox node pool separate from platform nodes. |
 | 5 | **Network exfiltration / SSRF** | Code calls internal services, metadata (`169.254.169.254`), or posts data out | **Default-deny egress** with Cilium FQDN policies: DNS + registry only. Metadata IP and RFC1918 blocked. No route to corp or to other namespaces. |
 | 6 | **Prompt injection** | Malicious text in a prompt, document, file, package README or data row steers the agent | Tools only touch the project's sandbox; no shell, network, SQL or cross-project tool. **No secrets in the model context.** Tool args validated server-side; spec changes semantically validated; access widening needs user confirmation. Human approves publish. |
 | 7 | **Secrets leakage** | Keys hardcoded in generated code or committed | Secrets never enter the sandbox or prompts. Apps reference `env.X`; **OpenBao injects at runtime** (External Secrets) into published apps only. **gitleaks** on every version; publish blocked on a hit. |
 | 8 | **Vulnerable generated code** (XSS, SQLi, broken auth, IDOR) | The app works but is exploitable | Publish gate: **Semgrep CE** + dependency scan + secret scan. Data access only via **PostgREST + RLS** (§8). Login enforced at the gateway. |
 | 9 | **Preview hijack / cookie theft** | Preview JS reads platform cookies, or the URL is shared | Preview on a **separate registrable domain** (`*.keystone-preview.net`). `iframe sandbox`. **60s signed tokens** checked by Envoy ext_authz. |
 | 10 | **Tampered build / poisoned artifact** | Compromised sandbox output gets shipped | **Never ship from the dev sandbox.** Tekton rebuilds from git commit + lockfile in a clean Kata pod; **Tekton Chains** signs (cosign) and records SLSA provenance; the gateway serves only verified versions. |
-| 11 | **Data governance / LLM** | Confidential code or prompts retained or used for training by a provider | **Eliminated by design:** models run in-cluster; no third-party processor. Prompts are logged only to Langfuse inside the stamp with retention limits. |
+| 11 | **Data governance / LLM** | Confidential code or prompts retained, used for training, or processed out of region by a provider | Enterprise agreement with Foundry / Bedrock: no training on our data, private endpoints, deployments pinned to the stamp's region. **Classification-based routing**: Confidential and PII never reach OpenRouter (OPA policy, enforced in LiteLLM). No secrets in prompts. Prompts logged only to Langfuse inside the stamp, with retention limits. |
 | 12 | **Access control** | Wrong people see or edit projects, or apps reach the internet | Keycloak federated to Entra ID (SSO + MFA), RBAC per project. Published apps **internal-only behind SSO**; external exposure is an approved exception. |
-| 13 | **Abuse / cost DoS** | One user saturates GPUs or fork-bombs sandboxes | LiteLLM per-user budgets and rate limits, Temporal concurrency limits, sandbox TTL + idle reclaim, per-request token caps. |
+| 13 | **Abuse / cost DoS** | One user burns the token budget or fork-bombs sandboxes | LiteLLM per-user budgets and rate limits, Temporal concurrency limits, sandbox TTL + idle reclaim, per-request token caps. |
 | 14 | **Non-repudiation** | Can't tell who built what | **Audit log** of every prompt, tool call, dependency added, version and publish to OpenSearch, forwarded to the SOC. |
-| 15 | **Model supply chain** | Poisoned or backdoored weights; pickle files execute code on load | Weights mirrored into **Harbor**, `safetensors` only, **ModelScan**, pinned by hash, licence reviewed. Promotion only through the eval suite (including safety cases). |
-| 16 | **Self-run platform components** | Unpatched Postgres, Ceph, OpenBao, Keycloak, vLLM | GitOps (Argo CD) + Renovate for version bumps, Trivy image scans in Harbor, monthly patch window, CIS benchmarks via Gatekeeper policies. |
+| 15 | **Model provider change or compromise** | A provider silently changes model behaviour, or a model is steered to emit malicious code | Pinned model versions; every change through the eval suite (including safety cases) and a 5% canary. Generated code is untrusted anyway: sandbox, gates and signed clean builds still apply. |
+| 16 | **Self-run platform components** | Unpatched Postgres, Ceph, OpenBao, Keycloak, LiteLLM | GitOps (Argo CD) + Renovate for version bumps, Trivy image scans in Harbor, monthly patch window, CIS benchmarks via Gatekeeper policies. |
 
 ### Supply chain pipeline (the internal-registry approach)
 
@@ -617,11 +630,9 @@ flowchart TD
     ALLOW -- no --> REQ[Request review by<br/>platform security team]
     ALLOW -- yes --> REG[(Internal registry)]
     CORP["@corp/ui, @corp/data-client<br/>internal packages, signed"] --> REG
-    HF["Model hub"] -->|"safetensors only"| MS{"ModelScan + licence<br/>+ hash pin"}
-    MS -- pass --> HARBOR[(Harbor<br/>images + weights)]
 
     REG --> TEMPLATE[Pre-baked template image<br/>node_modules pre-installed]
-    TEMPLATE --> HARBOR
+    TEMPLATE --> HARBOR[(Harbor<br/>images)]
     HARBOR --> SBX[Dev sandbox]
     SBX -->|"add_dependency tool<br/>allowlist check"| REG
     REG --> BUILD[Tekton clean builder<br/>npm ci --ignore-scripts]
@@ -639,9 +650,9 @@ flowchart TD
 
 ---
 
-## 10. Cost: template-first generation on our own GPUs
+## 10. Cost: template-first generation
 
-**Principle: the cheapest token is the one never generated.** With self-hosted models we pay for GPU **capacity**, sized for the peak hour, so every output token we avoid is GPU time we don't have to buy as Keystone grows. Most internal asks fall into ~10 recurring app types, so we keep **tested templates** for each, and the model only writes the **delta**.
+**Principle: the cheapest token is the one never generated.** We pay per token, so every token we avoid is money saved, at every scale. Most internal asks fall into ~10 recurring app types, so we keep **tested templates** for each, and the model only writes the **delta**.
 
 ### Generation ladder: stop at the cheapest rung that works
 
@@ -718,7 +729,7 @@ flowchart LR
     B --> C["Sanitize<br/>strip secrets, data, PII,<br/>env values (gitleaks)"]
     C --> D["Parameterize<br/>router model proposes placeholders:<br/>app name, brand, entity names"]
     D --> E["Extract generators<br/>repeated entity/page patterns<br/>→ Plop recipes"]
-    E --> F["Generate metadata<br/>template.json + AI_CONTEXT.md<br/>+ embedding (off-peak GPUs)"]
+    E --> F["Generate metadata<br/>template.json + AI_CONTEXT.md<br/>+ embedding (batch API)"]
     F --> G{"Quality gate<br/>build, tests, SAST,<br/>dependency allowlist,<br/>instantiate-from-scratch test"}
     G -- fail --> D
     G -- pass --> H["Owner review<br/>(platform / CoE team)"]
@@ -731,9 +742,9 @@ flowchart LR
 - **Versioning:** apps record `templateId@version`. A template fix can be offered as an upgrade merge request to apps built from it.
 - **Fitness metric:** *median follow-up edits after instantiation*. A template that needs many follow-up edits is a bad template.
 
-### Prefix cache layout (order matters)
+### Prompt cache layout (order matters)
 
-vLLM's automatic prefix caching reuses the KV cache of any identical prompt prefix, and llm-d routes requests to the replica that already holds it. A hit skips prefill: lower GPU time and faster first token. Like any prefix cache, changing one byte invalidates everything after it, so order the prompt from most shared to least shared:
+Provider prompt caching reuses any identical prompt prefix and bills cached input at a fraction of the input price (5% in the cost model; use the contract rate), with a faster first token. Like any prefix cache, changing one byte invalidates everything after it, so order the prompt from most shared to least shared:
 
 ```mermaid
 flowchart TD
@@ -744,46 +755,47 @@ flowchart TD
     L5 --> L6["6. New user message<br/>(never cached)"]
 ```
 
-- Layers 1-3 are shared **across users**, so with steady traffic they stay resident on every replica.
-- Never put timestamps, user names or request IDs above layer 4, because that silently busts the cache. Watch vLLM's prefix-cache hit rate on a dashboard.
+- Layers 1-3 are shared **across users**, so with steady traffic they stay warm in the provider's cache.
+- Never put timestamps, user names or request IDs above layer 4, because that silently busts the cache. Watch the cached-token ratio per request in Langfuse.
 
-### All cost levers, ranked (GPU world)
+### All cost levers, ranked
 
 | # | Lever | Saves | Notes |
 |---|---|---|---|
-| 1 | **Template-first + generators** | Output tokens = decode GPU time, the scarce resource | Rungs 1-2; 80 GPUs at 10× scale |
+| 1 | **Template-first + generators** | Output tokens, the most expensive kind (5× the input price) | Rungs 1-2; 2.6× cheaper, ~$2.6M/yr saved at 10× |
 | 2 | **Diff edits** (`edit_file`), never full rewrites | Output tokens on edits, which are ~80% of turns | |
-| 3 | **Prefix caching + llm-d cache-aware routing** | Prefill GPU time, time to first token | Layered prompt above |
+| 3 | **Prompt caching** (provider) | Input cost of the shared layers, time to first token | Layered prompt above; ~$92k/yr in year 1 |
 | 4 | **Context selection** (router picks files; summaries, not full files) | Prefill tokens | |
-| 5 | **Model routing**: router model for classify/extract/title/grade; coder only for code | Coder replicas | Measure quality per route |
-| 6 | **Quantization** (FP8) and speculative decoding in vLLM | Tokens/s per GPU | Must pass the eval gate |
+| 5 | **Model routing**: router model for classify/extract/title/grade; coder only for code | Coder tokens (~20× the router's price) | Measure quality per route |
+| 6 | **Batch APIs** for evals, context cards, embeddings, template harvesting | ~Half price on offline work | Never on the interactive path |
 | 7 | **No-model paths**: visual edits via ts-morph AST, undo/restore, renames | 100% on those actions | |
 | 8 | **Deterministic fixes before the model**: `eslint --fix`, auto-import; cap model retries at 2 | Loop tokens | |
 | 9 | **History compaction**: summarize old turns, drop stale tool results | Prefill on long chats | |
-| 10 | **Off-peak work on idle GPUs**: evals, context cards, embeddings, template harvesting | Marginal cost ≈ 0 | Replaces a paid batch API |
-| 11 | **Budgets**: LiteLLM per-user and per-route limits | Caps peak demand | Peak sets fleet size |
+| 10 | **Negotiated prices or provisioned throughput** | Unit price at volume | Revisit once real usage is measured |
+| 11 | **Budgets**: LiteLLM per-user and per-route limits | Caps runaway spend | Alerts per BU |
 
-### Fleet size and annual cost
+### Annual cost
 
-From [`cost-model/cost_model.py`](../cost-model/cost_model.py): ~16k turns/day, 15% of them in the peak hour, 1.5× headroom, two replicas minimum per model, H100-class GPUs at an assumed $6/GPU-hour reserved (Azure ND H100 v5; AWS: p5), coder replica = 8 GPUs sustaining an assumed 5,000 output tokens/s.
+From [`cost-model/cost_model.py`](../cost-model/cost_model.py): ~16k turns/day (4M a year), the token profile per rung above, an assumed $2 / $10 per 1M input / output tokens for the coder and $0.10 / $0.50 for the router, cached input at 5% of the input price. Replace with contract prices.
 
 | | Year 1 (1×) | 10× scale |
 |---|---|---|
-| Template-first | **18 GPUs, ~$0.95M/yr** | 58 GPUs, ~$3.0M/yr |
-| No templates | 18 GPUs, ~$0.95M/yr | 138 GPUs, ~$7.3M/yr |
-| Same volume on a per-token API (road not taken) | ~$0.17M/yr | ~$1.7M/yr |
+| Template-first | **~$0.17M/yr** (~$0.04 per turn) | ~$1.7M/yr |
+| No templates | ~$0.43M/yr | ~$4.3M/yr |
+| Template-first, no prompt caching | ~$0.26M/yr | ~$2.6M/yr |
+| Self-hosting open-weight models (road not taken, [ADR-0012](adr/0012-self-hosted-open-weight-llm.md)) | ~$0.95M/yr GPU floor + an ML-infra team | ~$3.0M/yr |
 
 What the numbers say:
-- **Year 1 cost is the HA floor, not load.** Two replicas of the coder is more capacity than 2k builders need, so year 1 has spare GPUs. We use them for evals and template harvesting.
-- **Templates are what make scale affordable:** at 10× they save **80 GPUs (~$4.2M/yr)**.
-- **Break-even with a per-token API** at 10× needs ~**11,500 output tokens/s per coder replica** (vs 5,000 assumed). The spike benchmarks real throughput; if we reach it, self-hosting is also the cheaper option at scale.
+- **~$6.90 per daily-active builder per month** with templates and caching: cheap enough to offer firm-wide, with LiteLLM budgets stopping outliers.
+- **Templates are the biggest lever:** 2.6× cheaper at any scale, ~$2.6M/yr saved at 10×.
+- **Edits are 90% of turns and ~80% of spend**, so diff edits and context cards matter more than the new-app path.
 - Every number is a parameter in the script. Change an assumption and rerun.
 
 ### Telemetry to prove it (for the EY demo)
 
-- Per request (LiteLLM → Langfuse): model, prompt tokens, prefix-cache hit tokens, output tokens, rung, template, latency, outcome.
-- Per fleet (Prometheus from vLLM): tokens/s per replica, queue depth, prefix-cache hit rate, GPU utilisation.
-- Dashboard: **GPU-seconds per completed app**, % of turns on rungs 1-2, peak-hour utilisation vs fleet size, top from-scratch prompts (next templates to harvest).
+- Per request (LiteLLM → Langfuse): provider, model, prompt tokens, cached tokens, output tokens, cost, rung, template, latency, outcome.
+- Per provider (LiteLLM metrics in Prometheus): latency, error and rate-limit rates, failovers, spend against budget.
+- Dashboard: **cost per completed app**, % of turns on rungs 1-2, cached-token ratio, spend per BU, top from-scratch prompts (next templates to harvest).
 
 ---
 
@@ -879,13 +891,13 @@ Ownerless apps are the year-2 problem of every citizen-developer platform (see S
 | Generation success (completed, no unrecovered error) | ≥ 90% |
 | Builder platform availability (business hours) | 99.5% |
 | Published apps (gateway + Ceph + PostgREST + Postgres) | **99.9%** |
-| Coder fleet peak-hour utilisation | Alert above 70% (add a replica) |
-| GPU-seconds per completed app | Alert at > 2× the cost-model baseline |
+| LLM provider error and rate-limit rate | Alert above 2% (check quota, fail over) |
+| Cost per completed app | Alert at > 2× the cost-model baseline |
 
 ### Telemetry
 
-- **Tracing:** OpenTelemetry across BFF → Temporal → worker → LiteLLM → vLLM → sandbox → PostgREST, into **Jaeger**; one trace per AI turn, linked to the Temporal workflow ID.
-- **Metrics:** **Prometheus** (vLLM, Temporal, CloudNativePG, Ceph, Envoy and Cilium all export natively), dashboards and alerts in **Grafana**.
+- **Tracing:** OpenTelemetry across BFF → Temporal → worker → LiteLLM → provider → sandbox → PostgREST, into **Jaeger**; one trace per AI turn, linked to the Temporal workflow ID.
+- **Metrics:** **Prometheus** (LiteLLM, Temporal, CloudNativePG, Ceph, Envoy and Cilium all export natively), dashboards and alerts in **Grafana**.
 - **Logs:** **OpenSearch**.
 - **LLM:** **Langfuse** for per-request prompts, tokens, latency and outcome, with retention limits.
 - **Security:** audit events (prompts, tool calls, dependencies added, publishes, approvals) to **OpenSearch Security Analytics**, forwarded to the firm's SOC.
@@ -898,28 +910,27 @@ Ownerless apps are the year-2 problem of every citizen-developer platform (see S
 
 ```mermaid
 flowchart LR
-    S0["Spike ~4 wks<br/>sandbox egress, RLS pen test,<br/>model bake-off + throughput"] --> P1
-    P1["Pilot ~3 mo<br/>1 BU, ~200 builders<br/>5 templates, T0-T1"] -->|"exit: ≥85% success,<br/>GPU-s/app within model,<br/>zero gate escapes"| P2["Expand ~3 mo<br/>3-4 BUs, T2<br/>owner lifecycle, 10 templates"]
+    S0["Spike ~4 wks<br/>sandbox egress, RLS pen test,<br/>model bake-off + provider failover"] --> P1
+    P1["Pilot ~3 mo<br/>1 BU, ~200 builders<br/>5 templates, T0-T1"] -->|"exit: ≥85% success,<br/>cost/app within model,<br/>zero gate escapes"| P2["Expand ~3 mo<br/>3-4 BUs, T2<br/>owner lifecycle, 10 templates"]
     P2 -->|"exit: ≥90% success,<br/>SLOs met 4 weeks,<br/>lifecycle exercised"| P3["Firm-wide<br/>one stamp, T3 with<br/>security sign-off,<br/>template harvesting"]
     P3 -.-> P4["Later: EU/APAC stamps,<br/>connectors, functions,<br/>multiplayer"]
 ```
 
-The spike answers the four biggest risks before any user sees Keystone: Kata + Cilium egress lockdown, PostgREST + RLS under a pen test, **the open-weight model bake-off on the eval suite**, and **vLLM throughput per replica** (the cost model's key assumption).
+The spike answers the four biggest risks before any user sees Keystone: Kata + Cilium egress lockdown, PostgREST + RLS under a pen test, **the model bake-off on the eval suite** across Foundry, Bedrock and OpenRouter, and **provider quota and failover in our region** (LiteLLM Foundry ↔ Bedrock under load).
 
-### Team (~12 + CoE)
+### Team (~10 + CoE)
 
 | Role | Count | Owns |
 |---|---|---|
 | Platform / backend | 2 | BFF, Temporal workflows, spec compiler, tools |
 | Sandbox / Kubernetes | 2 | agent-sandbox, Kata, Cilium, Envoy, stamps, GitOps |
 | **Data platform / SRE** | 2 | CloudNativePG, Ceph, OpenBao, Keycloak, backups, DR, patching |
-| **ML infrastructure** | 2 | vLLM, llm-d, LiteLLM, GPU fleet, model bake-offs, quantization |
-| AI / eval | 1 | Prompts, routing, promptfoo suite, Langfuse |
+| AI / eval | 1 | Prompts, LiteLLM routing and providers, promptfoo suite, Langfuse |
 | Security engineer | 1 | Threat model, gates, registry, OPA policies, pen tests |
 | Product designer | 1 | Builder UX for non-technical users |
 | CoE template curators | 2 (from the business) | Template catalog, failure-queue triage |
 
-Running the full open-source stack adds about four engineers (data platform/SRE and ML infrastructure) compared with a managed-services design. That is part of the price of sovereignty in §0.
+Running the open-source platform adds about two engineers (data platform/SRE) compared with a managed-services design. Consuming the LLM as an API keeps an ML-infrastructure team off the plan ([ADR-0015](adr/0015-managed-llm-apis.md)).
 
 ---
 
@@ -927,16 +938,17 @@ Running the full open-source stack adds about four engineers (data platform/SRE 
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| **Open-weight coder quality** trails frontier models on long multi-file edits | Lower success rate, more retries, unhappy users | Model bake-off on our eval suite before pilot; template-first keeps most work deterministic; best-of-3 escalation; LiteLLM makes swapping a config change |
-| **GPU supply** (H100-class quota in our region) | Can't size the fleet | Reserve capacity before pilot; FP8 + speculative decoding to need fewer GPUs |
-| **vLLM throughput** below the 5,000 tok/s assumption | More GPUs than budgeted | Benchmark in the spike; cost model reruns with measured numbers |
+| **Model behaviour or provider changes** (silent shifts, deprecations) | Lower success rate, forced upgrades | Pinned versions; eval suite gates every change; 5% canary; template-first keeps most work deterministic; LiteLLM makes swapping a config change |
+| **Provider quota or outage** in our region | Slow or failed turns at peak | Reserved quota or provisioned throughput; Foundry ↔ Bedrock failover; rungs 1-2 work without the coder |
+| **Token spend above the model** (longer prompts, more rung-4 turns) | Budget overrun | LiteLLM budgets per BU, cost-per-app alert, harvest templates from top from-scratch prompts |
+| **Data-protection sign-off** for a processor that sees code and prompts | Blocks Confidential / PII tiers | Enterprise agreements, private endpoints, region pinning; OpenRouter barred above Internal; DPIA before T2 |
 | **Stateful ops burden** (Postgres, Ceph, OpenBao, Keycloak) | Outages, data loss | Mature operators (CloudNativePG, Rook), GitOps, tested restores every quarter, dedicated SRE |
 | **agent-sandbox maturity** (young project) | Pool or lifecycle bugs | Thin interface; self-hosted E2B fallback |
 | Kata + Cilium can't enforce registry-only egress as designed | Exfiltration path | Spike first; deny-all + explicit FQDN allowlist tested with an attack script |
 | PostgREST with ~500 schemas per instance | Slow schema-cache reloads on publish | Shard: one PostgREST per cluster, more clusters if reloads exceed target |
 | RLS policy or spec-compiler bug | Cross-user data exposure | Policies generated, not hand-written; property tests; pen test before T2 |
-| **Licences**: Grafana (AGPL), Forgejo (GPL-3), model licences | OSPO rejection | Use unmodified; swap to permissive alternatives if required; licence review per model |
-| Template catalog doesn't cover real demand | More rung-4 turns, more GPUs | Harvest from top from-scratch prompts; CoE owns the catalog |
+| **Licences**: Grafana (AGPL), Forgejo (GPL-3) | OSPO rejection | Use unmodified; swap to permissive alternatives if required |
+| Template catalog doesn't cover real demand | More rung-4 turns, higher spend | Harvest from top from-scratch prompts; CoE owns the catalog |
 | App sprawl and ownerless apps | Unsupported apps holding firm data | Owner lifecycle, inactivity archive, tiered publish |
 
 ---
@@ -947,7 +959,7 @@ Running the full open-source stack adds about four engineers (data platform/SRE 
 - Two-way git sync (one-way eject only).
 - Chargeback billing (usage is already metered per BU in LiteLLM, so this is a reporting job later).
 - Custom server-side functions and enterprise data connectors (roadmap after the data service is proven).
-- Fine-tuning our own models (only after the eval suite and failure queue show a gap that prompts and templates can't close).
+- Fine-tuning or hosting our own models (out of scope by decision: [ADR-0015](adr/0015-managed-llm-apis.md)).
 
 ---
 

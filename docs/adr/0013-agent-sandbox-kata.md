@@ -20,5 +20,5 @@ agent-sandbox + Kata (Cloud Hypervisor) on nested-virt node pools (Azure Dv5/Ev5
 ## Consequences
 
 - agent-sandbox is young: the spike exercises warm pools, claims and failure handling.
-- Sandbox nodes are a separate pool from platform and GPU nodes.
+- Sandbox nodes are a separate pool from platform nodes.
 - Durable state stays in git, so losing a sandbox loses nothing.

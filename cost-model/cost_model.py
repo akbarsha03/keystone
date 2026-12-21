@@ -1,15 +1,15 @@
 """Keystone LLM cost model.
 
-Keystone self-hosts open-weight models on GPUs (docs/adr/0012). Self-hosted cost is
-*capacity*: GPUs sized for the peak hour, plus an HA floor, paid 24/7. This script sizes
-that fleet from the scale assumptions and compares it with what the same token volume
-would cost on a per-token managed API (the road not taken), so the trade-off is explicit.
+Keystone consumes models as a managed per-token API (Azure AI Foundry, AWS Bedrock, or
+OpenRouter for non-confidential work), behind LiteLLM (docs/adr/0015). Cost is therefore
+*usage*: tokens per turn x turns per year x price. This script turns the scale assumptions
+and the generation-ladder token profiles into $/year, and shows what the two biggest levers
+(templates and prompt caching) are worth.
 
 Run:  python3 cost_model.py     # runs the self-checks, then prints the report
-Change any number in the blocks below and rerun. Every figure is an assumption to be
-replaced by benchmarks (tokens/s per replica) and contract prices (GPU $/hour).
+Change any number in the blocks below and rerun. Prices are assumptions: replace them with
+the negotiated contract prices for the models the eval suite picks.
 """
-import math
 
 # --- Scale assumptions (design.md §0) ---------------------------------------
 ASSUMPTIONS = {
@@ -17,11 +17,10 @@ ASSUMPTIONS = {
     "turns_per_builder_per_day": 8,
     "working_days_per_year": 250,
     "new_app_share_of_turns": 0.10,  # rest are edits to existing apps
-    "peak_hour_share_of_daily_turns": 0.15,
 }
 
 # --- Token profile per AI turn: (model, fresh_in, cache_read_in, cache_write_in, out)
-# "coder" = large open-weight coding model; "router" = small model for classify/select.
+# "coder" = frontier coding model; "router" = small fast model for classify/select/grade.
 CLASSIFY = ("router", 2_000, 0, 0, 500)
 NEW_APP_RUNGS = {
     1: [CLASSIFY],                                            # instantiate template
@@ -38,36 +37,24 @@ RUNG_MIX = {
     "no_templates": {4: 1.00},
 }
 
-# --- Self-hosted GPU fleet (assumptions to benchmark in the spike) -----------
-GPU = {
-    "usd_per_gpu_hour": 6.0,          # H100-class, 3-yr reserved (Azure ND H100 v5; AWS: p5)
-    "coder_gpus_per_replica": 8,      # large MoE coder, FP8, one 8-GPU node
-    "coder_output_tps_per_replica": 5_000,  # aggregate decode tokens/s at our latency target
-    "router_gpus_per_replica": 1,
-    "router_output_tps_per_replica": 3_000,
-    "headroom": 1.5,                  # peak-hour buffer
-    "min_replicas": 2,                # HA floor per model
-    "hours_per_year": 8_760,          # reserved capacity is paid 24/7
-}
-# ponytail: sizes on decode throughput only; prefill is mostly absorbed by prefix caching.
-# Add a prefill term if benchmarks show long uncached prompts dominate.
-
-# --- Per-token managed API, for comparison only (Claude list prices, $/1M tokens)
-API_PRICES = {"coder": {"in": 2.00, "out": 10.00}, "router": {"in": 0.10, "out": 0.50}}
-CACHE_READ, CACHE_WRITE = 0.05, 1.25  # x input price
+# --- Prices, $ per 1M tokens (assumptions; same order on Foundry, Bedrock, OpenRouter) --
+PRICES = {"coder": {"in": 2.00, "out": 10.00}, "router": {"in": 0.10, "out": 0.50}}
+CACHE_READ, CACHE_WRITE = 0.05, 1.25  # x input price (provider prompt caching)
 
 
-def _calls(scenario, kind):
-    if kind == "edit":
-        return EDIT_TURN[scenario]
-    return [c for r, share in RUNG_MIX[scenario].items() for c in NEW_APP_RUNGS[r]]
+def call_cost(model, fresh, cread, cwrite, out, caching=True):
+    p = PRICES[model]
+    if not caching:  # every cached token is paid as a fresh input token
+        fresh, cread, cwrite = fresh + cread + cwrite, 0, 0
+    return (fresh * p["in"] + cread * p["in"] * CACHE_READ
+            + cwrite * p["in"] * CACHE_WRITE + out * p["out"]) / 1_000_000
 
 
-def output_tokens_per_turn(scenario, model, a=ASSUMPTIONS):
-    """Average output tokens of `model` per AI turn, over the new-app/edit mix."""
-    new = sum(share * sum(c[4] for c in NEW_APP_RUNGS[r] if c[0] == model)
+def cost_per_turn(scenario, caching=True, a=ASSUMPTIONS):
+    """Average $ per AI turn over the new-app / edit mix."""
+    new = sum(share * sum(call_cost(*c, caching=caching) for c in NEW_APP_RUNGS[r])
               for r, share in RUNG_MIX[scenario].items())
-    edit = sum(c[4] for c in EDIT_TURN[scenario] if c[0] == model)
+    edit = sum(call_cost(*c, caching=caching) for c in EDIT_TURN[scenario])
     s = a["new_app_share_of_turns"]
     return s * new + (1 - s) * edit
 
@@ -76,63 +63,30 @@ def turns_per_year(a=ASSUMPTIONS):
     return a["daily_active_builders"] * a["turns_per_builder_per_day"] * a["working_days_per_year"]
 
 
-def peak_turns_per_second(a=ASSUMPTIONS, scale=1.0):
-    daily = a["daily_active_builders"] * a["turns_per_builder_per_day"] * scale
-    return daily * a["peak_hour_share_of_daily_turns"] / 3600
+def cost_per_year(scenario, scale=1.0, caching=True):
+    return turns_per_year() * scale * cost_per_turn(scenario, caching)
 
 
-def replicas(scenario, model, scale=1.0, g=GPU):
-    tps = peak_turns_per_second(scale=scale) * output_tokens_per_turn(scenario, model) * g["headroom"]
-    return max(g["min_replicas"], math.ceil(tps / g[f"{model}_output_tps_per_replica"]))
-
-
-def gpu_fleet(scenario, scale=1.0, g=GPU):
-    coder = replicas(scenario, "coder", scale, g) * g["coder_gpus_per_replica"]
-    router = replicas(scenario, "router", scale, g) * g["router_gpus_per_replica"]
-    gpus = coder + router
-    return {"coder_gpus": coder, "router_gpus": router, "gpus": gpus,
-            "usd_per_year": gpus * g["usd_per_gpu_hour"] * g["hours_per_year"]}
-
-
-def api_call_cost(model, fresh, cread, cwrite, out):
-    p = API_PRICES[model]
-    return (fresh * p["in"] + cread * p["in"] * CACHE_READ
-            + cwrite * p["in"] * CACHE_WRITE + out * p["out"]) / 1_000_000
-
-
-def api_cost_per_year(scenario, scale=1.0, a=ASSUMPTIONS):
-    s = a["new_app_share_of_turns"]
-    new = sum(share * sum(api_call_cost(*c) for c in NEW_APP_RUNGS[r])
-              for r, share in RUNG_MIX[scenario].items())
-    edit = sum(api_call_cost(*c) for c in EDIT_TURN[scenario])
-    return turns_per_year() * scale * (s * new + (1 - s) * edit)
-
-
-def breakeven_coder_tps(scenario="template_first", scale=10.0):
-    """Coder tokens/s per replica at which self-hosting matches the API at `scale`."""
-    for tps in range(1_000, 200_001, 500):
-        g = dict(GPU, coder_output_tps_per_replica=tps)
-        if gpu_fleet(scenario, scale, g)["usd_per_year"] <= api_cost_per_year(scenario, scale):
-            return tps
-    return None
+def edit_share_of_spend(scenario="template_first", a=ASSUMPTIONS):
+    edit = sum(call_cost(*c) for c in EDIT_TURN[scenario]) * (1 - a["new_app_share_of_turns"])
+    return edit / cost_per_turn(scenario)
 
 
 def report():
-    print(f"AI turns/year: {turns_per_year():,.0f}   peak turns/s: {peak_turns_per_second():.2f}\n")
+    a = ASSUMPTIONS
+    print(f"AI turns/year: {turns_per_year():,.0f}\n")
     for scale in (1, 10):
         print(f"== {scale}x design point ==")
         for s in ("template_first", "no_templates"):
-            f = gpu_fleet(s, scale)
-            print(f"  {s:15} coder out/turn {output_tokens_per_turn(s, 'coder'):>6,.0f} tok | "
-                  f"GPUs {f['gpus']:>3} ({f['coder_gpus']} coder + {f['router_gpus']} router) | "
-                  f"self-hosted ${f['usd_per_year']:>11,.0f}/yr | per-token API would be "
-                  f"${api_cost_per_year(s, scale):>11,.0f}/yr")
-        tf, nt = gpu_fleet("template_first", scale), gpu_fleet("no_templates", scale)
-        print(f"  templates save {nt['gpus'] - tf['gpus']} GPUs = ${nt['usd_per_year'] - tf['usd_per_year']:,.0f}/yr\n")
-    be = breakeven_coder_tps()
-    print(f"Break-even at 10x: self-hosting matches the per-token API once one coder replica "
-          f"sustains ~{be:,} output tokens/s (assumed {GPU['coder_output_tps_per_replica']:,})."
-          if be else "No break-even within 200k tok/s per replica.")
+            print(f"  {s:15} ${cost_per_turn(s):.4f}/turn | ${cost_per_year(s, scale):>11,.0f}/yr "
+                  f"| without prompt caching ${cost_per_year(s, scale, caching=False):>11,.0f}/yr")
+        saved = cost_per_year("no_templates", scale) - cost_per_year("template_first", scale)
+        print(f"  templates save ${saved:,.0f}/yr "
+              f"({cost_per_year('no_templates', scale) / cost_per_year('template_first', scale):.1f}x)\n")
+    per_builder = cost_per_year("template_first") / a["daily_active_builders"] / 12
+    print(f"Per daily-active builder: ~${per_builder:.2f}/month (template-first, caching on)")
+    print(f"Edits are {1 - a['new_app_share_of_turns']:.0%} of turns and "
+          f"{edit_share_of_spend():.0%} of spend: diff edits and context cards matter most.")
 
 
 def _checks():
@@ -140,17 +94,21 @@ def _checks():
         assert abs(sum(mix.values()) - 1) < 1e-9, s
     out = [sum(c[4] for c in NEW_APP_RUNGS[r]) for r in sorted(NEW_APP_RUNGS)]
     assert out == sorted(out), "rungs must generate more output as they climb"
-    # HA floor: year 1 never drops below min_replicas per model.
-    f = gpu_fleet("template_first")
-    assert f["coder_gpus"] >= GPU["min_replicas"] * GPU["coder_gpus_per_replica"]
-    # Overrides must flow through: doubling throughput can never need more GPUs.
-    fast = dict(GPU, coder_output_tps_per_replica=GPU["coder_output_tps_per_replica"] * 2)
-    assert gpu_fleet("template_first", 10, fast)["gpus"] < gpu_fleet("template_first", 10)["gpus"]
-    # Templates never need more GPUs than no templates, at any scale.
-    for k in (1, 3, 10, 30):
-        assert gpu_fleet("template_first", k)["gpus"] <= gpu_fleet("no_templates", k)["gpus"]
-    # Comparison model still reproduces the earlier API figure (~$166k/yr).
-    assert 150_000 < api_cost_per_year("template_first") < 180_000
+    # Templates are cheaper at any scale; caching never costs more than no caching.
+    for k in (1, 10):
+        assert cost_per_year("template_first", k) < cost_per_year("no_templates", k)
+        for s in RUNG_MIX:
+            assert cost_per_year(s, k) <= cost_per_year(s, k, caching=False)
+    # Price overrides flow through: doubling the coder price raises the cost.
+    base = cost_per_year("template_first")
+    PRICES["coder"]["out"] *= 2
+    try:
+        assert cost_per_year("template_first") > base
+    finally:
+        PRICES["coder"]["out"] /= 2
+    # Reproduces the figures quoted in design.md §10 (~$166k vs ~$431k at 1x).
+    assert 150_000 < cost_per_year("template_first") < 180_000
+    assert 400_000 < cost_per_year("no_templates") < 460_000
 
 
 if __name__ == "__main__":

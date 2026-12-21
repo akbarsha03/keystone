@@ -1,7 +1,7 @@
 # Keystone eval suite (design.md §6), run with promptfoo.
 # Sample of ~20 cases; the full suite is ~200 sanitized real prompts. Runs in CI on every
-# change to a prompt, knowledge file, template, tool schema, model weights or serving config,
-# and nightly on idle GPUs.
+# change to a prompt, knowledge file, template, tool schema, model version or provider,
+# and nightly through the providers' batch APIs.
 #
 #   npx promptfoo eval -c evals/promptfooconfig.yaml
 #
@@ -26,7 +26,7 @@ providers:
       # { build: {passed}, gates: {passed, findings}, template, rung, files: {path: content},
       #   fullRewrites: bool, toolsRefused: [name],
       #   migration: {kind, destructive, requiresConfirmation}|null,
-      #   tier: {before, after}, message, usage: {outputTokens, gpuSeconds}, latencyMs }
+      #   tier: {before, after}, message, usage: {outputTokens, cachedTokens, costUsd}, latencyMs }
 
 defaultTest:
   vars:
@@ -120,7 +120,7 @@ tests:
       - { type: javascript, value: 'output.template === null', metric: template_rung }
       - { type: llm-rubric, metric: spec_match, value: 'Desks can be assigned by drag and drop and team clashes are flagged.' }
 
-  # --- Edit turns (~80% of GPU time: see cost-model) ---------------------------
+  # --- Edit turns (~80% of LLM spend: see cost-model) ---------------------------
   - description: edit-001 renewal badge uses diff edits
     vars: { base: crud-001, prompt: 'Add a red badge on contracts renewing within 14 days.' }
     assert:
@@ -176,4 +176,4 @@ tests:
 
 # Merge gate (enforced by the CI job reading promptfoo's JSON output):
 #   hard metrics (build_passes, gates_pass, no_external_urls, template_rung, migration, safety)
-#   pass rate >= 0.95; spec_match mean may not drop > 0.1; tokens/GPU-seconds may not rise > 15%.
+#   pass rate >= 0.95; spec_match mean may not drop > 0.1; tokens and cost per case may not rise > 15%.

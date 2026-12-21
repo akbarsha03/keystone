@@ -1,6 +1,6 @@
 # ADR-0002: Use Claude through Microsoft Foundry
 
-- **Status:** Superseded by [ADR-0012](0012-self-hosted-open-weight-llm.md)
+- **Status:** Superseded by [ADR-0012](0012-self-hosted-open-weight-llm.md); its intent is back, generalised to several providers, in [ADR-0015](0015-managed-llm-apis.md)
 - **Date:** 2026-12-21
 
 ## Context

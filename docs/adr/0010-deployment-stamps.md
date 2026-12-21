@@ -1,6 +1,6 @@
 # ADR-0010: One deployment stamp per geography
 
-- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The stamp decision stands; the GPU fleet and model weights are now inside each stamp, so LLM availability is part of stamp DR.
+- **Status:** Accepted, amended by [ADR-0011](0011-open-source-first-stack.md): The stamp decision stands. Each stamp calls LLM deployments pinned to its region (Azure AI Foundry or AWS Bedrock, per [ADR-0015](0015-managed-llm-apis.md)), with cross-provider failover through LiteLLM.
 - **Date:** 2026-12-21
 
 ## Context

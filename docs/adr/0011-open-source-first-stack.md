@@ -1,6 +1,6 @@
 # ADR-0011: Open-source-first stack
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [ADR-0015](0015-managed-llm-apis.md): open source end to end *except the LLM*, which is consumed as a managed API behind LiteLLM
 - **Date:** 2026-12-21
 
 ## Context
@@ -19,7 +19,7 @@ Open source end to end. Azure supplies VMs, disks and network only (AWS: the sam
 
 ## Consequences
 
-- About four more engineers (data platform/SRE, ML infrastructure); see design.md §13.
+- About two more engineers (data platform/SRE) to run the stateful systems; see design.md §13. (ML infrastructure was dropped with ADR-0015.)
 - Same Helm charts run on AKS, EKS or on-prem; the cloud becomes a commodity.
 - Licences reviewed by the OSPO: Grafana (AGPL) and Forgejo (GPL-3) used unmodified, with permissive fallbacks.
 - Earlier ADRs keep their architectural decisions; only the implementing technology changes (see amended statuses).

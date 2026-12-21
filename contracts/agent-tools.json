@@ -1,5 +1,5 @@
 {
-  "description": "Tool definitions (OpenAI-compatible function calling, served through LiteLLM to vLLM) that the Keystone orchestrator exposes to the coder model (design.md §6). Every argument is re-validated server-side: paths must resolve inside /workspace and an extensionPoint of the template, sizes are capped, dependencies are checked against the registry allowlist. There is deliberately no shell, network, SQL or cross-project tool.",
+  "description": "Tool definitions (OpenAI-compatible function calling, served through LiteLLM to the managed model APIs) that the Keystone orchestrator exposes to the coder model (design.md §6). Every argument is re-validated server-side: paths must resolve inside /workspace and an extensionPoint of the template, sizes are capped, dependencies are checked against the registry allowlist. There is deliberately no shell, network, SQL or cross-project tool.",
   "tools": [
     {
       "type": "function",
