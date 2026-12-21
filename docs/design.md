@@ -146,20 +146,55 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    U["Employees<br/>browser, corporate SSO"]
-    G["Gateway layer<br/>Envoy Gateway + Keycloak (federated to Entra ID)"]
-    P["Platform layer<br/>Next.js BFF · Temporal workers · spec compiler · OPA"]
-    AI["AI layer<br/>LiteLLM → vLLM + llm-d on GPU nodes · open-weight models"]
-    SB["Untrusted layer<br/>agent-sandbox + Kata microVMs, egress: registry only"]
-    D["Data layer<br/>CloudNativePG · PostgREST · Ceph RGW · Forgejo · OpenBao · Valkey"]
-    S["Supply chain + ship<br/>Verdaccio · Harbor · Tekton + Chains · gates"]
-    U --> G --> P
-    P --> AI
-    P --> SB
-    P --> D
-    SB --> S
-    S --> D
-    G --> D
+    U(["Employees · browser · corporate SSO"])
+
+    subgraph GWL["Gateway layer"]
+        direction LR
+        ENV["Envoy Gateway<br/>OIDC · CSP · routing"]
+        KC["Keycloak<br/>federated to Entra ID"]
+    end
+
+    subgraph PL["Platform layer"]
+        direction LR
+        BFF["Next.js BFF<br/>builder UI · SSE"]
+        TMP["Temporal workflows<br/>agent turn · publish · lifecycle"]
+        SC["Spec compiler<br/>schema · RLS · grants"]
+        OPA["OPA<br/>publish tiers"]
+    end
+
+    subgraph AIL["AI layer - own GPUs"]
+        direction LR
+        LIT["LiteLLM<br/>budgets · routing"]
+        VLLM["vLLM + llm-d<br/>open-weight models"]
+    end
+
+    subgraph SBL["Untrusted layer"]
+        direction LR
+        SBX["agent-sandbox + Kata<br/>microVM per project"]
+    end
+
+    subgraph DL["Data layer"]
+        direction LR
+        PG[("CloudNativePG<br/>+ PostgREST")]
+        CEPH[("Ceph RGW<br/>apps · backups · weights")]
+        GIT[("Forgejo<br/>repo per app")]
+        BAO[("OpenBao<br/>secrets")]
+    end
+
+    subgraph SHL["Supply chain + ship"]
+        direction LR
+        REG[("Verdaccio + Harbor<br/>allowlisted packages, models")]
+        TEK["Tekton + Chains<br/>clean build · gates · sign"]
+    end
+
+    U -->|HTTPS| GWL
+    GWL -->|"builder traffic"| PL
+    GWL -->|"published apps · data API"| DL
+    PL -->|"prompts, no secrets"| AIL
+    PL -->|"files only"| SBL
+    PL -->|"versions · state"| DL
+    SBL -->|"egress: registry only"| SHL
+    SHL -->|"signed artifacts"| DL
 ```
 
 ### Container view

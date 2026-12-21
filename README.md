@@ -22,6 +22,130 @@ This repo is a **system design**, not an implementation: a take-home for a princ
 
 So a wrong LLM output stays a quality problem and never becomes a security incident.
 
+## System overview
+
+```mermaid
+flowchart TB
+    U(["Employees · browser · corporate SSO"])
+
+    subgraph GWL["Gateway layer"]
+        direction LR
+        ENV["Envoy Gateway<br/>OIDC · CSP · routing"]
+        KC["Keycloak<br/>federated to Entra ID"]
+    end
+
+    subgraph PL["Platform layer"]
+        direction LR
+        BFF["Next.js BFF<br/>builder UI · SSE"]
+        TMP["Temporal workflows<br/>agent turn · publish · lifecycle"]
+        SC["Spec compiler<br/>schema · RLS · grants"]
+        OPA["OPA<br/>publish tiers"]
+    end
+
+    subgraph AIL["AI layer - own GPUs"]
+        direction LR
+        LIT["LiteLLM<br/>budgets · routing"]
+        VLLM["vLLM + llm-d<br/>open-weight models"]
+    end
+
+    subgraph SBL["Untrusted layer"]
+        direction LR
+        SBX["agent-sandbox + Kata<br/>microVM per project"]
+    end
+
+    subgraph DL["Data layer"]
+        direction LR
+        PG[("CloudNativePG<br/>+ PostgREST")]
+        CEPH[("Ceph RGW<br/>apps · backups · weights")]
+        GIT[("Forgejo<br/>repo per app")]
+        BAO[("OpenBao<br/>secrets")]
+    end
+
+    subgraph SHL["Supply chain + ship"]
+        direction LR
+        REG[("Verdaccio + Harbor<br/>allowlisted packages, models")]
+        TEK["Tekton + Chains<br/>clean build · gates · sign"]
+    end
+
+    U -->|HTTPS| GWL
+    GWL -->|"builder traffic"| PL
+    GWL -->|"published apps · data API"| DL
+    PL -->|"prompts, no secrets"| AIL
+    PL -->|"files only"| SBL
+    PL -->|"versions · state"| DL
+    SBL -->|"egress: registry only"| SHL
+    SHL -->|"signed artifacts"| DL
+```
+
+| Layer | What it does |
+|---|---|
+| **Gateway** | Every request is authenticated (OIDC via Keycloak, federated to Entra ID) before it reaches the builder, a preview or a published app. CSP is set here. |
+| **Platform** | The builder UI (Next.js), Temporal workflows for agent turns, publish and app lifecycle, the spec compiler, and OPA tier policies. |
+| **AI** | Open-weight router and coder models served by vLLM + llm-d on our own GPUs, behind LiteLLM. No third-party processor. |
+| **Untrusted** | Generated code runs in a Kata microVM per project (agent-sandbox), with network egress to the internal registry only. |
+| **Data** | CloudNativePG (platform DB and a schema per app), PostgREST data API with RLS, Ceph object storage, Forgejo repo per app, OpenBao secrets, Valkey streams. |
+| **Supply chain + ship** | Allowlisted Verdaccio and Harbor registries; Tekton rebuilds every publish from source, runs the security gates and signs it (Chains + cosign). |
+
+<details>
+<summary><b>Detailed container view</b> (every service and how they connect)</summary>
+
+```mermaid
+flowchart LR
+    subgraph Client["Browser - employee on corp network"]
+        UI["Chat · preview iframe · code · history"]
+        APPU["Published app"]
+    end
+
+    subgraph K8S["Kubernetes - AKS (AWS: EKS) - one stamp"]
+        GW["Envoy Gateway<br/>OIDC via Keycloak, CSP"]
+        KC["Keycloak<br/>federated to Entra ID"]
+        BFF["Next.js BFF<br/>SSE relay"]
+        TMP["Temporal<br/>workflows"]
+        WRK["Temporal workers<br/>agent loop, publish, lifecycle"]
+        OPA["OPA<br/>tier + approval policy"]
+        LLMGW["LiteLLM gateway"]
+        subgraph GPU["GPU node pool - ND H100 v5 (AWS: p5)"]
+            VLLM["vLLM + llm-d<br/>coder + router models"]
+        end
+        subgraph SBX["Sandbox node pool - Kata microVMs"]
+            S1["agent-sandbox<br/>per project: files + Vite"]
+        end
+        PREV["Preview route<br/>*.keystone-preview.net<br/>ext_authz token check"]
+        REST["PostgREST<br/>entity API"]
+        VK[("Valkey<br/>progress streams")]
+        PG[("CloudNativePG<br/>platform DB, Temporal DB")]
+        APPDB[("CloudNativePG fleet<br/>schema per app")]
+        GIT[("Forgejo<br/>repo per app")]
+        CEPH[("Ceph RGW<br/>apps/{id}/{version}/, backups, weights")]
+        BAO[("OpenBao")]
+        TEK["Tekton + Chains<br/>clean builds, provenance"]
+        REG[("Verdaccio + Harbor<br/>allowlisted packages, images, models")]
+    end
+
+    UI --> GW --> BFF
+    GW --- KC
+    BFF --> TMP --> WRK
+    WRK --> VK --> BFF
+    WRK --> LLMGW --> VLLM
+    WRK --> S1
+    WRK --> OPA
+    WRK --> PG
+    WRK --> GIT
+    WRK --> TEK
+    S1 -->|"egress: registry only (Cilium)"| REG
+    UI -->|"signed short-lived token"| PREV --> S1
+    TEK --> REG
+    TEK --> CEPH
+    APPU --> GW
+    GW --> CEPH
+    GW --> REST --> APPDB
+    BAO --> GW
+```
+
+</details>
+
+More: [request lifecycle](docs/design.md#request-lifecycle-one-prompt--updated-preview-durable) · [platform data model](docs/design.md#platform-data-model) · [deployment stamps](docs/design.md#deployment-stamps-residency) · [trust boundaries](docs/design.md#trust-boundaries) · [full design](docs/design.md)
+
 ## Headline numbers
 
 | | |
