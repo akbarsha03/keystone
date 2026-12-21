@@ -1,0 +1,78 @@
+{
+  "description": "Claude tool definitions the Keystone orchestrator exposes to the coding model (design.md §6). Every argument is re-validated server-side: paths must resolve inside /workspace and an extensionPoint of the template, sizes are capped, dependencies are checked against the registry allowlist. There is deliberately no shell, network, SQL or cross-project tool.",
+  "tools": [
+    {
+      "name": "write_file",
+      "description": "Create a new file in the project, or fully replace a small one. Prefer edit_file for changes to existing files: output tokens cost 5x input.",
+      "input_schema": {
+        "type": "object",
+        "required": ["path", "content"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string", "description": "Path relative to the project root, e.g. src/pages/Contracts.tsx" },
+          "content": { "type": "string", "maxLength": 60000 }
+        }
+      }
+    },
+    {
+      "name": "edit_file",
+      "description": "Replace exactly one occurrence of old_text with new_text in an existing file. Include enough surrounding lines to make old_text unique.",
+      "input_schema": {
+        "type": "object",
+        "required": ["path", "old_text", "new_text"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "old_text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+          "new_text": { "type": "string", "maxLength": 20000 }
+        }
+      }
+    },
+    {
+      "name": "delete_file",
+      "description": "Delete a file the project owns. Template-owned files outside extension points cannot be deleted.",
+      "input_schema": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": { "path": { "type": "string" } }
+      }
+    },
+    {
+      "name": "add_dependency",
+      "description": "Add an npm package. Only packages on the internal registry allowlist are accepted; anything else is refused with the closest allowlisted alternatives. Prefer @corp/ui components over new packages.",
+      "input_schema": {
+        "type": "object",
+        "required": ["name", "reason"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^(@[a-z0-9-]+/)?[a-z0-9._-]+$" },
+          "version": { "type": "string", "description": "Semver range; defaults to the allowlisted version." },
+          "reason": { "type": "string", "maxLength": 200, "description": "Logged to the audit trail." }
+        }
+      }
+    },
+    {
+      "name": "update_entity_spec",
+      "description": "Change the app's data model by submitting the full new entity spec (contracts/entity-spec.schema.json). Keep existing stable IDs; omit IDs for new entities/fields and the platform assigns them. The platform diffs specs and generates the migration; destructive changes require the user's confirmation and are reported back to you.",
+      "input_schema": {
+        "type": "object",
+        "required": ["spec"],
+        "additionalProperties": false,
+        "properties": {
+          "spec": { "type": "object", "description": "Validated against entity-spec.schema.json server-side." }
+        }
+      }
+    },
+    {
+      "name": "run_check",
+      "description": "Run type check, lint and a build in the sandbox. Returns errors with file and line. Deterministic fixes (eslint --fix, auto-import) are applied before errors are returned.",
+      "input_schema": {
+        "type": "object",
+        "required": ["kind"],
+        "additionalProperties": false,
+        "properties": { "kind": { "enum": ["typecheck", "lint", "build", "all"] } }
+      }
+    }
+  ]
+}

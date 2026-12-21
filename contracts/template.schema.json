@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://keystone.corp/schemas/template.schema.json",
+  "title": "Keystone template manifest (template.json)",
+  "description": "Manifest shipped inside every template package (@corp/tpl-*) in the internal registry. Drives template matching, placeholder filling and generator selection without the LLM. See docs/design.md §10.",
+  "type": "object",
+  "required": ["id", "version", "tags", "description", "params", "generators", "extensionPoints", "contextCard", "maxClassification", "quality"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9-]{3,40}$" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "scope": { "enum": ["team", "org"], "default": "team", "description": "Team-private until promoted to org-wide after CoE review." },
+    "owner": { "type": "string", "description": "Owning team or CoE group (Entra group name)." },
+    "tags": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "description": { "type": "string", "maxLength": 300 },
+    "params": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["type"],
+        "additionalProperties": false,
+        "properties": {
+          "type": { "enum": ["string", "color", "enum", "boolean"] },
+          "default": {},
+          "values": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "entities": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "min": { "type": "integer", "minimum": 0 },
+        "max": { "type": "integer", "minimum": 1 },
+        "generator": { "type": "string" }
+      }
+    },
+    "generators": { "type": "array", "items": { "enum": ["entity", "page", "form", "chart", "workflow"] }, "uniqueItems": true },
+    "extensionPoints": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Globs the LLM may edit. Everything else is template-owned." },
+    "contextCard": { "const": "AI_CONTEXT.md" },
+    "maxClassification": { "enum": ["public", "internal", "confidential", "pii", "client"] },
+    "dependencies": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Must all be on the registry allowlist." },
+    "quality": {
+      "type": "object",
+      "required": ["buildPasses", "testsPass", "securityScan", "instantiateTest"],
+      "additionalProperties": false,
+      "properties": {
+        "buildPasses": { "type": "boolean" },
+        "testsPass": { "type": "boolean" },
+        "securityScan": { "enum": ["clean", "findings"] },
+        "instantiateTest": { "type": "boolean", "description": "Instantiating from scratch with sample params builds and passes gates." }
+      }
+    }
+  },
+  "examples": [
+    {
+      "id": "crud-admin",
+      "version": "2.3.0",
+      "scope": "org",
+      "owner": "keystone-coe",
+      "tags": ["crud", "table", "admin", "registry", "inventory"],
+      "description": "List/detail/edit admin for one or more entities with search, filters, CSV export, RBAC.",
+      "params": { "appName": { "type": "string" }, "primaryColor": { "type": "color", "default": "#0f62fe" } },
+      "entities": { "min": 1, "generator": "entity" },
+      "generators": ["entity", "page", "form", "chart"],
+      "extensionPoints": ["src/pages/*", "src/entities/*", "src/routes.tsx"],
+      "contextCard": "AI_CONTEXT.md",
+      "maxClassification": "confidential",
+      "dependencies": { "@corp/ui": "^4.0.0", "@corp/data-client": "^2.1.0" },
+      "quality": { "buildPasses": true, "testsPass": true, "securityScan": "clean", "instantiateTest": true }
+    }
+  ]
+}
