@@ -61,17 +61,31 @@
               },
               "template": {
                 "type": "string",
-                "description": "ID of a CoE-reviewed transform template (dbt model or PySpark step)"
+                "pattern": "^[a-z][a-z0-9-]{0,62}@[0-9]+\\.[0-9]+\\.[0-9]+$",
+                "description": "Registry ID@version of a CoE-reviewed template; must exist in the server-side template registry"
               },
               "params": {
                 "type": "object",
+                "maxProperties": 20,
+                "propertyNames": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                },
                 "additionalProperties": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean"
+                  "oneOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 200
+                    },
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "boolean"
+                    }
                   ]
-                }
+                },
+                "description": "Validated against the template's own declared param schema; passed as dbt vars / job parameters, never rendered into Jinja or SQL text"
               }
             }
           }
@@ -82,29 +96,172 @@
       "type": "array",
       "maxItems": 50,
       "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "type",
-          "target"
-        ],
-        "properties": {
-          "type": {
-            "enum": [
-              "not_null",
-              "unique",
-              "row_count_vs_source",
-              "control_total_vs_source",
-              "accepted_values"
-            ]
+        "description": "Compiled to dbt tests; values bound as parameters, never string-interpolated",
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "target"
+            ],
+            "properties": {
+              "type": {
+                "const": "not_null"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}$",
+                "description": "transform.column; quoted as an identifier by the factory"
+              }
+            }
           },
-          "target": {
-            "type": "string"
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "target"
+            ],
+            "properties": {
+              "type": {
+                "const": "unique"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}$",
+                "description": "transform.column; quoted as an identifier by the factory"
+              }
+            }
           },
-          "args": {
-            "type": "object"
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "target",
+              "args"
+            ],
+            "properties": {
+              "type": {
+                "const": "accepted_values"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}$",
+                "description": "transform.column; quoted as an identifier by the factory"
+              },
+              "args": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "values"
+                ],
+                "properties": {
+                  "values": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "target",
+              "args"
+            ],
+            "properties": {
+              "type": {
+                "const": "row_count_vs_source"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}$",
+                "description": "transform.column; quoted as an identifier by the factory"
+              },
+              "args": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source",
+                  "tolerancePct"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "description": "A bound dataset ID"
+                  },
+                  "tolerancePct": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "target",
+              "args"
+            ],
+            "properties": {
+              "type": {
+                "const": "control_total_vs_source"
+              },
+              "target": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62}$",
+                "description": "transform.column; quoted as an identifier by the factory"
+              },
+              "args": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source",
+                  "sourceColumn",
+                  "tolerance"
+                ],
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "description": "A bound dataset ID"
+                  },
+                  "sourceColumn": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  "tolerance": {
+                    "type": "number",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
           }
-        }
+        ]
       }
     },
     "schedule": {
@@ -135,7 +292,9 @@
             "description": "Table name only; the server places it in the app's own lakehouse schema"
           },
           "from": {
-            "type": "string"
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "description": "Name of a transform declared earlier in this spec (server-checked); never interpolated as SQL"
           },
           "mode": {
             "enum": [
