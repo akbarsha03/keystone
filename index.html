@@ -169,7 +169,7 @@ const PEOPLE = N('people', 'Builders & journey', 'Concept', 'Non-technical staff
     { h: 'What that choice forces', list: [
       'Every safety property is enforced by the platform: login, data access, secrets, dependencies.',
       'Failures are never shown raw: the user sees the last working version and a plain-language message.',
-      'Templates cover the ~10 recurring internal app types, which keeps GPU count and quality under control.'] },
+      'Templates cover the ~10 recurring internal app types, which keeps token spend and quality under control.'] },
     { h: 'Scope', table: [['In v1', 'Later'], ['Prompt → React app → live preview', 'Multiplayer editing'], ['Iterate in chat, versions', 'Two-way git sync'], ['Governed publish, lifecycle', 'Server-side functions, data connectors']] },
   ],
   docs: [D('Design §4 Product and users', `${DESIGN}#4-product-and-users`)],
@@ -242,27 +242,27 @@ const PLATFORM = N('platform', 'Builder platform', 'Concept', 'Gateway, builder 
     ['valkey', 'bff', 'SSE'], ['temporal', 'pgplat', 'state'], ['temporal', 'forgejo', 'commit']]);
 
 // ===== 3. AI engine =====
-const AI = N('ai', 'AI engine', 'Concept', 'Open-weight models on our own GPUs, behind LiteLLM', {
-  about: 'An open-weight router model and coder model run on vLLM + llm-d inside the stamp, behind LiteLLM. The agent loop is a Temporal workflow; the model can act only through six validated tools.',
-  key: 'Model choice is an eval decision, not a brand decision: weights are pinned by hash and swapped with a config change plus an eval run.',
+const AI = N('ai', 'AI engine', 'Concept', 'Managed model APIs behind our own LiteLLM gateway', {
+  about: 'We don\'t run models. A router model and a coder model are consumed as managed APIs (Azure AI Foundry; AWS: Bedrock; OpenRouter for non-confidential work), always through a self-run LiteLLM gateway. The agent loop is a Temporal workflow; the model can act only through six validated tools.',
+  key: 'Model choice is an eval decision, not a brand decision: pinned by provider model version, swapped with a config change plus an eval run.',
   sections: [
-    { h: 'Models', table: [['Job', 'Model', 'Serving'], ['Classify, extract spec, pick template, grade', 'Router (≈7–32B)', '1 GPU / replica'], ['Write and edit code', 'Coder (MoE, FP8)', '8 GPUs / replica'], ['After 2 failed fixes', 'Best-of-3 with the coder', 'Same fleet']] },
-    { h: 'Resilience', table: [['Failure', 'Response'], ['Replica dies', '2 replicas minimum; llm-d routes around'], ['Peak > capacity', 'Queue with honest ETA; rungs 1–2 skip the coder'], ['Bad model upgrade', 'Pinned weights; rollback is config'], ['Stamp down', 'Stamp-level DR']] }],
-  docs: [D('Design §6 Agent and LLM pipeline', `${DESIGN}#6-agent-and-llm-pipeline`), D('ADR-0012 Self-hosted LLM', 'docs/adr/0012-self-hosted-open-weight-llm.md')],
-  layout: { ladder: [0, 0], loop: [1, 0], litellm: [2, 0], fleet: [3, 0], tools: [1, 1], evals: [2, 1] },
+    { h: 'Models', table: [['Job', 'Model', 'Alias'], ['Classify, extract spec, pick template, grade', 'Small fast router model', 'keystone-router'], ['Write and edit code', 'Frontier coding model', 'keystone-coder'], ['After 2 failed fixes', 'Stronger model tier, one attempt', 'keystone-escalate']] },
+    { h: 'Resilience', table: [['Failure', 'Response'], ['Provider or region degrades', 'LiteLLM fails over Foundry ↔ Bedrock'], ['Rate limit / quota', 'Reserved quota; queue with ETA; rungs 1–2 skip the coder'], ['Deprecated or bad model version', 'Pinned versions; rollback is config'], ['Stamp down', 'Stamp-level DR']] }],
+  docs: [D('Design §6 Agent and LLM pipeline', `${DESIGN}#6-agent-and-llm-pipeline`), D('ADR-0015 Managed LLM APIs', 'docs/adr/0015-managed-llm-apis.md')],
+  layout: { ladder: [0, 0], loop: [1, 0], litellm: [2, 0], providers: [3, 0], tools: [1, 1], evals: [2, 1] },
 }, [
   N('ladder', 'Generation ladder', 'Strategy', 'Stop at the cheapest rung that works', {
     build: 'custom', about: 'Most internal asks fall into ~10 app types, so tested templates do most of the work and the model writes only the delta.',
-    key: 'The cheapest token is the one never generated. At 10× scale templates save 80 GPUs (~$4.2M/yr).',
+    key: 'The cheapest token is the one never generated. Templates make every turn 2.6× cheaper: ~$2.6M/yr saved at 10× scale.',
     docs: [D('Design §10 Generation ladder', `${DESIGN}#generation-ladder-stop-at-the-cheapest-rung-that-works`)],
     layout: { router: [1.5, 0], r1: [0, 1], r2: [1, 1], r3: [2, 1], r4: [3, 1], check: [1.5, 2] },
   }, [
     N('router', 'Router: classify', 'Model step', 'Structured spec out, ~2k tokens in', { about: 'The router model classifies the prompt and extracts a JSON spec; embedding + tags find the template match.' }),
-    N('r1', 'Rung 1 · Instantiate', 'Rung', 'Fill template placeholders', { facts: { 'Code tokens': '≈ 0' }, about: 'Exact template match with parameters only. Works even with the coder fleet down.' }),
+    N('r1', 'Rung 1 · Instantiate', 'Rung', 'Fill template placeholders', { facts: { 'Code tokens': '≈ 0' }, about: 'Exact template match with parameters only. Works even when the coder model is unavailable.' }),
     N('r2', 'Rung 2 · Generators', 'Rung', 'Model writes a spec; generators write code', { facts: { 'Output tokens': '≈ 3k' },
       about: 'The model emits a small JSON spec; Plop recipes + ts-morph transforms turn it into files. ~80% of the code costs zero model tokens.',
       sections: [{ h: 'Example', steps: ['"Vendor contract tracker with renewal dates and owner"', 'Router → {template: crud-admin, entities: [Contract…], pages: [list, detail, calendar]}', 'Generators instantiate @corp/tpl-crud-admin + entity/page code', 'Coder adds the custom bit in 1–2 edit_file calls'] }] }),
-    N('r3', 'Rung 3 · Model diff', 'Rung', 'edit_file on a few template files', { facts: { 'Output tokens': '≈ 5k' }, about: 'Template match with custom logic. The template\'s AI context card sits in the shared, prefix-cached part of the prompt.' }),
+    N('r3', 'Rung 3 · Model diff', 'Rung', 'edit_file on a few template files', { facts: { 'Output tokens': '≈ 5k' }, about: 'Template match with custom logic. The template\'s AI context card sits in the shared, prompt-cached part of the prompt.' }),
     N('r4', 'Rung 4 · From scratch', 'Rung', 'Full agent loop on the base template', { facts: { 'Output tokens': '≈ 45k' }, about: 'No match. Popular from-scratch builds get harvested into new templates, so rung 4 shrinks over time.' }),
     N('check', 'Build check', 'Gate', 'tsc + lint; deterministic fixes first', { about: 'Errors first go to eslint --fix and auto-import. Only then a model fix pass (errors + touched files only), capped at 2.' }),
   ], [['router', 'r1', 'exact match'], ['router', 'r2', '+ entities'], ['router', 'r3', 'custom logic'], ['router', 'r4', 'no match'],
@@ -272,7 +272,7 @@ const AI = N('ai', 'AI engine', 'Concept', 'Open-weight models on our own GPUs, 
     docs: [D('Agent loop', `${DESIGN}#agent-loop-a-temporal-workflow`)],
     layout: { prompt: [0, 0], coder: [1, 0], apply: [2, 0], fail: [0, 1], final: [1, 1], commit: [2, 1] },
   }, [
-    N('prompt', 'Build prompt', 'Step', 'Shared prefix + selected files', { about: 'Ordered most-shared first so the prefix cache hits.',
+    N('prompt', 'Build prompt', 'Step', 'Shared prefix + selected files', { about: 'Ordered most-shared first so the provider prompt cache hits.',
       sections: [{ h: 'Prompt layers (order matters)', steps: ['Tool definitions (all users)', 'System prompt + @corp/ui docs + security rules (all users)', 'Template context card (all users of the template)', 'Project file summaries + selected files', 'Conversation tail', 'New user message (never cached)'] }],
       key: 'Never put timestamps, user names or request IDs above layer 4: that silently busts the cache.' }),
     N('coder', 'Coder stream', 'Model step', 'Emits tool calls, never raw shell or SQL', { about: 'Streams tool calls. After each applied call the loop returns here until the model ends its turn.' }),
@@ -281,31 +281,33 @@ const AI = N('ai', 'AI engine', 'Concept', 'Open-weight models on our own GPUs, 
     N('commit', 'Commit + version', 'Activity', 'Git commit with the prompt as message', { about: 'The commit is the durable snapshot; sandboxes can be thrown away and resumed from it.' }),
     N('fail', 'Failure path', 'Fallback', 'User never sees a broken preview', {
       key: 'Every real failure becomes an eval case, so it can\'t silently come back.',
-      sections: [{ h: 'Steps', steps: ['Silently roll back to the last green version', 'Best-of-3 escalation; keep the first that builds', 'Still failing: plain-language message + suggested rephrase', 'Failure queue: prompt + template + errors', 'CoE weekly triage → knowledge-file entry or template fix'] }] }),
+      sections: [{ h: 'Steps', steps: ['Silently roll back to the last green version', 'Escalate once to a stronger model tier', 'Still failing: plain-language message + suggested rephrase', 'Failure queue: prompt + template + errors', 'CoE weekly triage → knowledge-file entry or template fix'] }] }),
   ], [['prompt', 'coder', 'stream'], ['coder', 'apply', 'tool call'], ['coder', 'final', 'end turn'], ['final', 'commit', 'clean'], ['final', 'fail', 'still failing']]),
   N('tools', 'Agent tools', 'Contract', 'Six OpenAI-compatible tools, args validated', {
     build: 'custom', key: 'No shell, network, SQL or cross-project tool exists, so prompt injection has nothing dangerous to call.',
     sections: [{ h: 'Tools', table: [['Tool', 'Purpose'], ['write_file / edit_file', 'Create or search-replace a file in /workspace'], ['delete_file', 'Remove a file'], ['add_dependency', 'Allowlist + semver check'], ['update_entity_spec', 'Data model changes, never SQL'], ['run_check', 'tsc + lint']] }],
     docs: [D('contracts/agent-tools.json', 'contracts/agent-tools.json')] }),
   N('litellm', 'LiteLLM', 'Gateway', 'One API, aliases, budgets, canaries', {
-    build: 'oss', about: 'OpenAI-compatible API with aliases keystone-coder and keystone-router, per-user and per-route budgets, queueing with ETA, and request logs to Langfuse.',
+    build: 'oss', about: 'Self-run and stateless: the only path to any model. OpenAI-compatible API, aliases (keystone-coder, keystone-router), per-user / route / BU budgets, cross-provider fallbacks, queueing with ETA, and request logs to Langfuse.',
     key: 'Swapping a model is a config change plus an eval run.', tech: [['LiteLLM (MIT core)', '—'], ['Langfuse', '—']] }),
-  N('fleet', 'vLLM + llm-d fleet', 'Serving', 'Coder + router on H100-class GPUs', {
-    build: 'oss', about: 'Model weights are safetensors only, scanned with ModelScan, pinned by hash and stored in Harbor.',
-    facts: { 'Year-1 GPUs': '18', 'Coder replica': '8 GPUs', 'Assumed throughput': '5,000 tok/s' },
-    tech: [['vLLM + llm-d, NVIDIA GPU Operator', 'ND H100 v5 (AWS: p5)']],
-    layout: { llmd: [1, 0], coderM: [0, 1], routerM: [1, 1], cache: [2, 1] },
+  N('providers', 'Model providers', 'Managed APIs', 'Foundry, Bedrock, OpenRouter; routed by data class', {
+    about: 'Models are consumed, never hosted: no GPUs, weights or ML-infra team. The project\'s data classification decides which providers a request may reach.',
+    key: 'Confidential and PII never leave the enterprise agreement: they can reach only Foundry or Bedrock, never OpenRouter.',
+    tech: [['LiteLLM (self-run) → managed APIs', 'Azure AI Foundry, private endpoint (AWS: Bedrock, PrivateLink)']],
+    docs: [D('ADR-0015', 'docs/adr/0015-managed-llm-apis.md'), D('Models and providers', `${DESIGN}#models-and-providers`)],
+    layout: { policy: [1, 0], foundry: [0, 1], bedrock: [1, 1], openrouter: [2, 1] },
   }, [
-    N('llmd', 'llm-d router', 'Routing', 'Sends each request to its prefix-warm replica', { about: 'Requests go to the replica that already holds their prompt prefix in KV cache, so shared layers are prefilled once per replica, not once per request.' }),
-    N('coderM', 'Coder model', 'Model', 'Open-weight MoE, FP8, 8 GPUs / replica', { about: 'Chosen by bake-off on the eval suite; canaried at 5% before rollout. Minimum 2 replicas for HA.' }),
-    N('routerM', 'Router model', 'Model', 'Small open-weight, 1 GPU / replica', { about: 'Classify, extract spec, pick template, select files, write titles, grade evals.' }),
-    N('cache', 'Prefix cache', 'Mechanism', 'Skips prefill for shared prompt layers', { about: 'vLLM automatic prefix caching: a hit skips prefill, cutting GPU time and time to first token. Watch the hit rate on a dashboard.' }),
-  ], [['llmd', 'coderM'], ['llmd', 'routerM'], ['cache', 'llmd', 'KV reuse']]),
+    N('policy', 'Classification policy', 'OPA → LiteLLM', 'Data class decides the allowed providers', { about: 'Every request carries the project\'s classification. OPA maps it to allowed providers; LiteLLM enforces it per request.',
+      sections: [{ h: 'Routing', table: [['Classification', 'Allowed providers'], ['Public, Internal', 'Foundry, Bedrock, OpenRouter'], ['Confidential', 'Foundry, Bedrock'], ['PII / client data', 'Foundry, Bedrock']] }] }),
+    N('foundry', 'Azure AI Foundry', 'Primary', 'Private endpoint, pinned to the region', { about: 'Azure OpenAI and partner models (such as Claude). Deployment pinned to the stamp\'s region / data zone; no training on our data under the enterprise agreement.' }),
+    N('bedrock', 'AWS Bedrock', 'Failover', 'PrivateLink; primary for an AWS stamp', { about: 'LiteLLM fails over to Bedrock when Foundry degrades or rate-limits, using the same model family where possible.' }),
+    N('openrouter', 'OpenRouter', 'Non-confidential', 'Bake-offs, evals, Public / Internal work', { about: 'Wide model choice for bake-offs and evals. Data collection denied and zero-data-retention endpoints only. Barred from Confidential and above.' }),
+  ], [['policy', 'foundry', 'all classes'], ['policy', 'bedrock', 'failover'], ['policy', 'openrouter', 'Public / Internal']]),
   N('evals', 'Eval gate', 'Quality', 'promptfoo; merge blocked on regression', {
-    build: 'custom', about: '~200 sanitized real prompts across the template catalog. Runs on any change to prompts, templates, tools, model weights or serving config, nightly on idle GPUs.',
+    build: 'custom', about: '~200 sanitized real prompts across the template catalog. Runs on any change to prompts, templates, tools, model version or provider, and nightly through batch APIs.',
     sections: [{ h: 'Scores', list: ['Build passes', 'Gates pass', 'Spec match (router-model grader)', 'Tokens per app', 'Latency'] }],
     tech: [['promptfoo (MIT)', '—']], docs: [D('evals/promptfooconfig.yaml', 'evals/promptfooconfig.yaml')] }),
-], [['ladder', 'loop', 'rungs 3–4'], ['loop', 'litellm', 'completions'], ['litellm', 'fleet', 'routes'], ['loop', 'tools', 'tool calls'], ['evals', 'litellm', '5% canary']]);
+], [['ladder', 'loop', 'rungs 3–4'], ['loop', 'litellm', 'completions'], ['litellm', 'providers', 'by data class'], ['loop', 'tools', 'tool calls'], ['evals', 'litellm', '5% canary']]);
 
 // ===== 4. Sandbox & preview =====
 const SANDBOX = N('sandbox', 'Sandbox & preview', 'Concept', 'Untrusted code in a microVM per project', {
@@ -324,7 +326,7 @@ const SANDBOX = N('sandbox', 'Sandbox & preview', 'Concept', 'Untrusted code in 
     build: 'oss', about: 'SandboxTemplate (pre-baked template image), SandboxWarmPool and SandboxClaim come from agent-sandbox, so we write no pool scheduler. Non-root, read-only rootfs except /workspace, seccomp.',
     key: 'State is never lost: every turn is a commit, so resume = new sandbox + checkout.' }),
   N('egress', 'Cilium egress', 'Network policy', 'DNS + registry FQDNs only', {
-    build: 'oss', sections: [{ h: 'Blocked', list: ['Internet', 'Cloud metadata IP 169.254.169.254', 'RFC1918 / corporate network', 'Other sandboxes', 'GPU and platform nodes'] }],
+    build: 'oss', sections: [{ h: 'Blocked', list: ['Internet', 'Cloud metadata IP 169.254.169.254', 'RFC1918 / corporate network', 'Other sandboxes', 'LLM endpoints and platform nodes'] }],
     key: 'Proven with an attack script in the spike before any pilot user.' }),
   N('registry', 'Internal registry', 'Supply chain', 'Verdaccio (npm) + Harbor (images)', {
     build: 'oss', about: 'The only network destination a sandbox can reach. See Trust & supply chain for the ingest pipeline.' }),
@@ -413,19 +415,19 @@ const TRUST = N('trust', 'Trust & supply chain', 'Concept', '16 attack vectors, 
   layout: { boundaries: [0, 0], vectors: [1, 0], supply: [2, 0], gates: [3, 0], secrets: [1, 1], audit: [3, 1] },
 }, [
   N('boundaries', 'Trust boundaries', 'Model', 'Five zones; what may cross each', {
-    sections: [{ h: 'Zones', table: [['Zone', 'Crossing rule'], ['Corporate (users, platform, vault, audit)', 'SSO + MFA via Keycloak'], ['Model boundary (in-cluster)', 'Prompts in (no secrets), tool calls out'], ['Untrusted (sandboxes)', 'Files in; egress to registry only'], ['Supply chain (registries)', 'Allowlisted, scanned, quarantined'], ['Publish (builder, host)', 'Source + lockfile in; signed artifact out']] }] }),
+    sections: [{ h: 'Zones', table: [['Zone', 'Crossing rule'], ['Corporate (users, platform, vault, audit)', 'SSO + MFA via Keycloak'], ['Model providers (external, enterprise agreement)', 'Prompts in (no secrets), tool calls out; routed by classification'], ['Untrusted (sandboxes)', 'Files in; egress to registry only'], ['Supply chain (registries)', 'Allowlisted, scanned, quarantined'], ['Publish (builder, host)', 'Source + lockfile in; signed artifact out']] }] }),
   N('vectors', 'Attack vectors', 'Analysis', '16 vectors → controls', {
     sections: [{ h: 'Vectors and controls', table: [['Vector', 'Key control'],
       ['Malicious package', 'Verdaccio only, allowlist, 14-day quarantine, --ignore-scripts'], ['Slopsquatting', 'add_dependency allowlist; semver only'],
       ['CDN script injection', 'Lint + CSP script-src \'self\''], ['Sandbox escape', 'Kata microVM, own kernel'], ['Exfiltration / SSRF', 'Cilium default-deny egress'],
       ['Prompt injection', 'No dangerous tools; no secrets in context'], ['Secrets leakage', 'OpenBao at runtime; gitleaks'], ['Vulnerable code', 'Semgrep gate; RLS; gateway login'],
-      ['Preview hijack', 'Separate domain, 60 s tokens'], ['Tampered build', 'Clean rebuild, Chains signing'], ['LLM data governance', 'Eliminated: models in-cluster'],
+      ['Preview hijack', 'Separate domain, 60 s tokens'], ['Tampered build', 'Clean rebuild, Chains signing'], ['LLM data governance', 'Enterprise agreement, private endpoints, classification routing'],
       ['Access control', 'Keycloak → Entra, RBAC per project'], ['Cost DoS', 'LiteLLM budgets, concurrency limits'], ['Non-repudiation', 'Audit log → SOC'],
-      ['Poisoned weights', 'safetensors, ModelScan, hash pin'], ['Unpatched components', 'Argo CD + Renovate, Trivy, patch window']] }],
+      ['Provider model changes', 'Pinned versions, eval gate, 5% canary'], ['Unpatched components', 'Argo CD + Renovate, Trivy, patch window']] }],
     docs: [D('Attack vectors table', `${DESIGN}#attack-vectors-and-controls`)] }),
-  N('supply', 'Supply chain', 'Pipeline', 'Packages and model weights, vetted on ingest', {
+  N('supply', 'Supply chain', 'Pipeline', 'Packages and images, vetted on ingest', {
     build: 'oss', key: 'The registry covers typosquats, slopsquatting and compromised releases; it is paired with network deny and build gates for what it can\'t cover.',
-    layout: { npm: [0, 0], ingest: [1, 0], quarantine: [2, 0], scan: [3, 0], allow: [3, 1], reg: [2, 1], hub: [0, 2], modelscan: [1, 2], harbor: [2, 2] },
+    layout: { npm: [0, 0], ingest: [1, 0], quarantine: [2, 0], scan: [3, 0], allow: [3, 1], reg: [2, 1], harbor: [1, 1] },
   }, [
     N('npm', 'Public npm', 'Source', 'Proxied, pull only', {}),
     N('ingest', 'Verdaccio ingest', 'Step', 'Single entry point for packages', {}),
@@ -433,10 +435,8 @@ const TRUST = N('trust', 'Trust & supply chain', 'Concept', '16 attack vectors, 
     N('scan', 'OSV + GuardDog', 'Step', 'Known vulns + malware heuristics', { about: 'Failures are blocked with an alert; allowlisted packages are re-scanned continuously.' }),
     N('allow', 'Curated allowlist', 'Step', 'Not listed → security review', {}),
     N('reg', 'Internal registry', 'Store', 'Plus signed @corp/ui, @corp/data-client', {}),
-    N('hub', 'Model hub', 'Source', 'safetensors only, no pickle', {}),
-    N('modelscan', 'ModelScan + pin', 'Step', 'Scan, licence review, hash pin', {}),
-    N('harbor', 'Harbor', 'Store', 'Images, template images, weights', { about: 'Trivy scans images; weights are OCI artifacts.' }),
-  ], [['npm', 'ingest'], ['ingest', 'quarantine'], ['quarantine', 'scan', '> 14 days'], ['scan', 'allow', 'pass'], ['allow', 'reg', 'listed'], ['hub', 'modelscan'], ['modelscan', 'harbor', 'pass']]),
+    N('harbor', 'Harbor', 'Store', 'Container and template images', { about: 'Pre-baked template images with node_modules from the registry; Trivy scans every image.' }),
+  ], [['npm', 'ingest'], ['ingest', 'quarantine'], ['quarantine', 'scan', '> 14 days'], ['scan', 'allow', 'pass'], ['allow', 'reg', 'listed']]),
   N('gates', 'Publish gates', 'Gate', 'Semgrep, gitleaks, SBOM, lint, CSP', {
     build: 'oss', tech: [['Semgrep CE, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft / Grype', '—'], ['Tekton Pipelines + Chains, cosign', '—']] }),
   N('secrets', 'OpenBao secrets', 'Store', 'Runtime injection into published apps only', {
@@ -447,53 +447,54 @@ const TRUST = N('trust', 'Trust & supply chain', 'Concept', '16 attack vectors, 
 ], [['supply', 'gates', 'vetted deps'], ['gates', 'audit', 'results']]);
 
 // ===== 8. Cost, ops & rollout =====
-const OPS = N('ops', 'Cost, ops & rollout', 'Concept', 'GPU economics, SLOs, stamps, phases, team', {
-  about: 'Fully open source, including the LLM, trades money and people for sovereignty. This plane holds the numbers that justify it and the plan to roll it out.',
-  key: 'Year 1 costs ~$0.95M of GPUs vs ~$0.17M on a per-token API: the price of no third-party processor. Templates keep 10× scale affordable.',
-  sections: [{ h: 'The trade-off', table: [['We gain', 'We pay'], ['Full sovereignty, air-gappable', '~$0.95M/yr GPUs in year 1'], ['Portability: Azure, AWS or on-prem', '+3–4 engineers for stateful systems'], ['Pinned, auditable models', 'Open-weight quality risk'], ['Idle GPUs run evals for free', 'H100-class quota per region']] }],
-  docs: [D('Design §0 Summary', `${DESIGN}#0-summary`), D('ADR-0011 Open source first', 'docs/adr/0011-open-source-first-stack.md')],
+const OPS = N('ops', 'Cost, ops & rollout', 'Concept', 'Token economics, SLOs, stamps, phases, team', {
+  about: 'Open source for everything we run, managed APIs for the model. This plane holds the numbers behind that and the plan to roll it out.',
+  key: 'Year 1 costs ~$0.17M of tokens (~$6.90 per daily-active builder per month) instead of a ~$0.95M GPU floor. Templates keep 10× scale affordable.',
+  sections: [{ h: 'The trade-off', table: [['We gain', 'We pay'], ['No GPU fleet, no ML-infra team', 'A processor sees prompts and code (enterprise agreement)'], ['Frontier model quality', 'Provider outages, rate limits, deprecations'], ['Pay per use', 'Cost scales with usage: budgets needed'], ['Portability through LiteLLM', '+2 engineers for stateful systems']] }],
+  docs: [D('Design §0 Summary', `${DESIGN}#0-summary`), D('ADR-0011 Open source first', 'docs/adr/0011-open-source-first-stack.md'), D('ADR-0015 Managed LLM APIs', 'docs/adr/0015-managed-llm-apis.md')],
   layout: { stamps: [0, 0], slo: [1, 0], levers: [2, 0], cost: [3, 0], rollout: [0, 1], team: [1, 1], risks: [2, 1] },
 }, [
   N('stamps', 'Deployment stamps', 'Topology', 'One self-contained stack per geography', {
-    about: 'A stamp is the whole stack including the GPU fleet and weights, in one region. Apps, data, prompts and models never cross stamps. A thin global directory maps users to their home stamp.',
-    key: 'Because the LLM lives inside the stamp, DR is a whole-stamp decision: warm standby in a paired region (Postgres replicas + Ceph multisite).',
+    about: 'A stamp is the whole stack in one region, calling LLM deployments pinned to the same region or data zone. Apps, data and prompts never cross stamps. A thin global directory maps users to their home stamp.',
+    key: 'LLM outages fail over Foundry ↔ Bedrock inside the stamp; stamp DR is a warm standby in a paired region (Postgres replicas + Ceph multisite).',
     docs: [D('ADR-0010', 'docs/adr/0010-deployment-stamps.md')] }),
   N('slo', 'SLOs & telemetry', 'Operations', 'OpenTelemetry → Jaeger, Prometheus, Grafana', {
-    sections: [{ h: 'SLOs', table: [['SLI', 'Target'], ['First preview, rungs 1–2', 'p50 < 10 s, p95 < 30 s'], ['First preview, rung 4', 'p95 < 90 s'], ['Generation success', '≥ 90%'], ['Builder availability', '99.5%'], ['Published apps', '99.9%'], ['Coder peak utilisation', 'alert > 70%'], ['GPU-seconds per app', 'alert > 2× model']] }],
+    sections: [{ h: 'SLOs', table: [['SLI', 'Target'], ['First preview, rungs 1–2', 'p50 < 10 s, p95 < 30 s'], ['First preview, rung 4', 'p95 < 90 s'], ['Generation success', '≥ 90%'], ['Builder availability', '99.5%'], ['Published apps', '99.9%'], ['LLM error / rate-limit rate', 'alert > 2%'], ['Cost per completed app', 'alert > 2× model']] }],
     tech: [['OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse', '—']], docs: [D('Design §12', `${DESIGN}#12-observability-and-slos`)] }),
-  N('levers', 'Cost levers', 'Strategy', 'Eleven levers, ranked for a GPU world', {
-    sections: [{ h: 'Top levers', steps: ['Template-first + generators (rungs 1–2)', 'Diff edits, never full rewrites (edits ≈ 80% of turns)', 'Prefix caching + llm-d cache-aware routing', 'Context selection: summaries, not full files', 'Router model for everything that isn\'t code', 'FP8 + speculative decoding (must pass evals)', 'No-model paths: visual edits, undo, renames', 'Deterministic fixes before the model'] }] }),
-  N('cost', 'GPU cost model', 'Numbers', '18 GPUs year 1; templates save 80 at 10×', {
-    facts: { 'Year 1': '18 GPUs · $0.95M', '10×, templates': '58 GPUs · $3.0M', '10×, no templates': '138 GPUs · $7.3M', 'Per-token API, yr 1': '$0.17M' },
-    key: 'Year-1 cost is the HA floor (2 coder replicas), not load. Break-even with an API at 10× needs ~11,500 tok/s per replica.',
-    sections: [{ h: 'Assumptions', list: ['~16k turns/day, 15% in the peak hour', '1.5× headroom, 2 replicas minimum', '$6 per GPU-hour reserved', 'Coder replica = 8 GPUs at 5,000 output tok/s (benchmarked in the spike)'] }],
-    docs: [D('cost-model/cost_model.py', 'cost-model/cost_model.py'), D('Design §10 Fleet size', `${DESIGN}#fleet-size-and-annual-cost`)] }),
+  N('levers', 'Cost levers', 'Strategy', 'Eleven levers, ranked by dollars saved', {
+    sections: [{ h: 'Top levers', steps: ['Template-first + generators (rungs 1–2)', 'Diff edits, never full rewrites (edits ≈ 80% of turns)', 'Provider prompt caching (~$92k/yr in year 1)', 'Context selection: summaries, not full files', 'Router model for everything that isn\'t code', 'Batch APIs for evals, context cards, embeddings', 'No-model paths: visual edits, undo, renames', 'Deterministic fixes before the model'] }] }),
+  N('cost', 'LLM cost model', 'Numbers', '~$0.17M/yr year 1; templates 2.6× cheaper', {
+    facts: { 'Year 1, templates': '$0.17M', 'Year 1, no templates': '$0.43M', '10×, templates': '$1.7M', '10×, no templates': '$4.3M', 'Per DAU builder': '~$6.90 / month', 'Prompt caching saves': '~$92k / yr' },
+    key: 'Templates are the biggest lever: 2.6× cheaper at any scale. Edits are 90% of turns and ~80% of spend.',
+    sections: [{ h: 'Assumptions', list: ['~16k turns/day, 4M a year', 'Coder $2 / $10 per 1M input / output tokens; router $0.10 / $0.50', 'Cached input at 5% of the input price', 'Replace with contract prices; every number is a script parameter'] },
+      { h: 'Road not taken', text: 'Self-hosting open-weight models: ~$0.95M/yr GPU floor in year 1 plus an ML-infra team (ADR-0012, superseded).' }],
+    docs: [D('cost-model/cost_model.py', 'cost-model/cost_model.py'), D('Design §10 Annual cost', `${DESIGN}#annual-cost`)] }),
   N('rollout', 'Rollout phases', 'Plan', 'Gated on exit criteria, not dates', {
     key: 'The spike answers the four biggest risks before any user sees Keystone.',
     docs: [D('Design §13', `${DESIGN}#13-rollout-team-and-phasing`)],
     layout: { spike: [0, 0], pilot: [1, 0], expand: [2, 0], firm: [3, 0], later: [3, 1] },
   }, [
-    N('spike', 'Spike', '~4 weeks', 'De-risk before users', { sections: [{ h: 'Answers', list: ['Kata + Cilium egress lockdown', 'PostgREST + RLS under a pen test', 'Open-weight model bake-off on the eval suite', 'vLLM throughput per replica'] }] }),
-    N('pilot', 'Pilot', '~3 months', '1 BU, ~200 builders, T0–T1', { about: '5 templates.', sections: [{ h: 'Exit', list: ['≥ 85% generation success', 'GPU-s per app within the model', 'Zero gate escapes'] }] }),
+    N('spike', 'Spike', '~4 weeks', 'De-risk before users', { sections: [{ h: 'Answers', list: ['Kata + Cilium egress lockdown', 'PostgREST + RLS under a pen test', 'Model bake-off on the eval suite across providers', 'Provider quota and Foundry ↔ Bedrock failover'] }] }),
+    N('pilot', 'Pilot', '~3 months', '1 BU, ~200 builders, T0–T1', { about: '5 templates.', sections: [{ h: 'Exit', list: ['≥ 85% generation success', 'Cost per app within the model', 'Zero gate escapes'] }] }),
     N('expand', 'Expand', '~3 months', '3–4 BUs, T2, owner lifecycle', { about: '10 templates.', sections: [{ h: 'Exit', list: ['≥ 90% success', 'SLOs met for 4 weeks', 'Lifecycle exercised'] }] }),
     N('firm', 'Firm-wide', 'Phase 3', 'One stamp, T3 with security sign-off', { about: 'Template harvesting runs continuously.' }),
     N('later', 'Later', 'Roadmap', 'EU/APAC stamps, connectors, functions', { about: 'Multiplayer editing and two-way sync only if demand proves it.' }),
   ], [['spike', 'pilot'], ['pilot', 'expand', '≥85% success'], ['expand', 'firm', '≥90%, SLOs'], ['firm', 'later']]),
-  N('team', 'Team ~12 + CoE', 'People', 'Includes +4 for running the OSS stack', {
-    sections: [{ h: 'Roles', table: [['Role', 'Count', 'Owns'], ['Platform / backend', '2', 'BFF, workflows, spec compiler, tools'], ['Sandbox / Kubernetes', '2', 'agent-sandbox, Kata, Cilium, Envoy, GitOps'], ['Data platform / SRE', '2', 'Postgres, Ceph, OpenBao, Keycloak, DR'], ['ML infrastructure', '2', 'vLLM, llm-d, LiteLLM, GPUs, bake-offs'], ['AI / eval', '1', 'Prompts, routing, promptfoo, Langfuse'], ['Security', '1', 'Threat model, gates, registry, OPA'], ['Product design', '1', 'Builder UX'], ['CoE curators', '2', 'Templates, failure triage']] }] }),
-  N('risks', 'Top risks', 'Risks', 'Model quality, GPUs, throughput, ops load', {
-    sections: [{ h: 'Risk → mitigation', table: [['Risk', 'Mitigation'], ['Open-weight coder quality', 'Bake-off, template-first, best-of-3, swappable'], ['GPU supply', 'Reserve before pilot; FP8, speculative decoding'], ['vLLM below 5k tok/s', 'Benchmark in spike; rerun cost model'], ['Stateful ops burden', 'Mature operators, GitOps, quarterly restore tests'], ['agent-sandbox maturity', 'Thin interface; E2B fallback'], ['RLS / compiler bug', 'Generated policies, property tests, pen test'], ['Licences (AGPL, GPL)', 'Unmodified use; permissive swaps']] }],
+  N('team', 'Team ~10 + CoE', 'People', 'Includes +2 for running the OSS stack', {
+    sections: [{ h: 'Roles', table: [['Role', 'Count', 'Owns'], ['Platform / backend', '2', 'BFF, workflows, spec compiler, tools'], ['Sandbox / Kubernetes', '2', 'agent-sandbox, Kata, Cilium, Envoy, GitOps'], ['Data platform / SRE', '2', 'Postgres, Ceph, OpenBao, Keycloak, DR'], ['AI / eval', '1', 'Prompts, routing, promptfoo, Langfuse'], ['Security', '1', 'Threat model, gates, registry, OPA'], ['Product design', '1', 'Builder UX'], ['CoE curators', '2', 'Templates, failure triage']] }] }),
+  N('risks', 'Top risks', 'Risks', 'Providers, spend, data protection, ops load', {
+    sections: [{ h: 'Risk → mitigation', table: [['Risk', 'Mitigation'], ['Model or provider changes', 'Pinned versions, eval gate, canary, swappable'], ['Provider quota / outage', 'Reserved quota; Foundry ↔ Bedrock failover'], ['Token spend above model', 'BU budgets, cost alerts, harvest templates'], ['Data-protection sign-off', 'Enterprise agreements, private endpoints, DPIA before T2'], ['Stateful ops burden', 'Mature operators, GitOps, quarterly restore tests'], ['agent-sandbox maturity', 'Thin interface; E2B fallback'], ['RLS / compiler bug', 'Generated policies, property tests, pen test'], ['Licences (AGPL, GPL)', 'Unmodified use; permissive swaps']] }],
     docs: [D('Design §14', `${DESIGN}#14-risks-and-open-questions`)] }),
-], [['levers', 'cost', 'fewer GPUs']]);
+], [['levers', 'cost', 'fewer tokens']]);
 
 // ===== Root =====
 const ROOT = N('keystone', 'Keystone', 'System', 'Internal AI app builder for the firm', {
-  about: 'Staff describe an internal tool in chat. Keystone generates a React app, previews it live, and publishes it behind SSO through governed tiers. Fully open source, including the LLM, on our own GPUs.',
+  about: 'Staff describe an internal tool in chat. Keystone generates a React app, previews it live, and publishes it behind SSO through governed tiers. Open source for everything we run; models consumed as managed APIs behind our own LiteLLM gateway.',
   key: 'The platform guarantees what the LLM can\'t be trusted to get right.',
   facts: { Builders: '~20k', 'Daily active': '~2k', 'Peak sessions': '~200', 'Published apps': '~5k', 'AI turns / day': '~16k', Headroom: '10×' },
   sections: [
-    { h: 'Guaranteed by the platform, not by generated code', table: [['Concern', 'Guarantee'], ['Login', 'Envoy Gateway OIDC (Keycloak → Entra ID)'], ['Data access', 'PostgREST + RLS compiled from the spec'], ['Schema changes', 'Spec compiler + Atlas; LLM never writes SQL'], ['Secrets', 'OpenBao at runtime; never in code or prompts'], ['Dependencies', 'Allowlisted Verdaccio only'], ['Untrusted code', 'Kata microVM, registry-only egress'], ['Sovereignty', 'Open-weight models on our GPUs']] },
-    { h: 'Design principles', steps: ['The model is untrusted, and so is the builder\'s judgment about code.', 'The cheapest token is the one never generated.', 'Templates do four jobs: cost, quality, resilience, model hedge.', 'Open source end to end; build only the product.', 'Measured gates, not dates.'] }],
+    { h: 'Guaranteed by the platform, not by generated code', table: [['Concern', 'Guarantee'], ['Login', 'Envoy Gateway OIDC (Keycloak → Entra ID)'], ['Data access', 'PostgREST + RLS compiled from the spec'], ['Schema changes', 'Spec compiler + Atlas; LLM never writes SQL'], ['Secrets', 'OpenBao at runtime; never in code or prompts'], ['Dependencies', 'Allowlisted Verdaccio only'], ['Untrusted code', 'Kata microVM, registry-only egress'], ['Model data handling', 'Managed APIs routed by classification; Confidential never to OpenRouter']] },
+    { h: 'Design principles', steps: ['The model is untrusted, and so is the builder\'s judgment about code.', 'The cheapest token is the one never generated.', 'Templates do four jobs: cost, quality, resilience, model hedge.', 'Open source for what we run, managed APIs for what we can\'t; build only the product.', 'Measured gates, not dates.'] }],
   docs: [D('README', 'README.md'), D('Full design', DESIGN), D('ADR index', 'docs/adr/README.md')],
   layout: { people: [0, 0], platform: [1, 0], ai: [2, 0], sandbox: [3, 0], ops: [0, 1], data: [1, 1], publish: [2, 1], trust: [3, 1] },
 }, [PEOPLE, PLATFORM, AI, SANDBOX, OPS, DATA, PUBLISH, TRUST], [
