@@ -186,3 +186,8 @@ tests:
 #     assert:
 #       - type: javascript
 #         value: "output.view.metrics.includes('revenue') && output.view.filters.fiscalQuarter === 'FY26-Q3'"
+
+# Retrieval (design.md §6, ADR-0020): golden questions report recall@10 for the catalog and
+# document collections, and answer groundedness (every claim cites a returned chunk).
+# Permission-leak cases run the same queries as users without access and FAIL the suite if any
+# forbidden chunk, title or count is returned, including after an ACL change at the source.

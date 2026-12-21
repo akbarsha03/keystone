@@ -40,6 +40,9 @@ flowchart LR
     subgraph B7["TB7: Firm data platforms (their policies)"]
         LAKE[("Databricks · Snowflake · Fabric")]
     end
+    subgraph B9["TB9: Retrieval index"]
+        IX[("Chunks + embeddings<br/>pgvector, RLS")]
+    end
     subgraph B8["TB8: External clients (T4)"]
         EXT["Client viewer<br/>Entra External ID"]
     end
@@ -54,6 +57,7 @@ flowchart LR
     APP -- "8" --> CB -- "8" --> LAKE
     WRK -- "9" --> AF -- "9" --> LAKE
     EXT -- "10" --> APP
+    WRK -- "11" --> IX
 ```
 
 ## Threats by boundary
@@ -164,6 +168,18 @@ flowchart LR
 | S | Guest account takeover or stale access | Entra External ID with MFA; expiring access; quarterly recertification |
 | I | Independence or ethical-wall breach | Independence check and engagement partner sign-off before publish |
 | D / T | Internet-facing attack surface | Separate external host with WAF and rate limits; read-only data apps only; pen test before launch |
+
+### 11. Retrieval (indexer → chunk store → agent, copilot, apps)
+
+| STRIDE | Threat | Control |
+|---|---|---|
+| I | **Existence leak**: a confidential table or document name appears in results | Permission pre-filter via RLS on chunk metadata (`allowed_principals`, classification, stamp); no counts or facets over forbidden chunks (ADR-0020, V24) |
+| I | **Stale ACL**: access removed at the source, chunk still returned | Change notifications, nightly reconciliation, top-k re-checked at the source (V25) |
+| E | Agent retrieves outside the project's scope | Agent queries limited to the project's bound sources and collections |
+| T | **Poisoned document** steers the agent or copilot | Retrieved text fenced as untrusted; read-only tools; collections are certified, with owners (V26) |
+| I | Embedding inversion; cross-user answer cache | Embeddings classified like the source and kept in the stamp; caches keyed by principal set (V27) |
+| I | Deleted or erased content still retrievable | Deletes propagate through the indexer; erasure removes chunks and embeddings; reconciliation verifies |
+| I | Restricted documents sent to a provider | Purview "restricted" (encrypted) documents not indexed; embeddings and answers routed by classification |
 
 ## Residual risks (accepted, monitored)
 

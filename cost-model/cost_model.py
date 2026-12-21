@@ -88,6 +88,25 @@ def cost_per_year(scenario, scale=1.0, caching=True):
     return turns_per_year() * scale * cost_per_turn(scenario, caching)
 
 
+# --- Retrieval (ADR-0020): embedding the corpora; retrieved context is already in the prompts ---
+RAG = {
+    "chunks": 3_000_000,            # catalog + templates + document collections, year 1
+    "tokens_per_chunk": 500,
+    "weekly_churn": 0.05,           # share of chunks re-embedded each week (changes, ACL-only changes excluded)
+    "queries_per_day": 25_000,      # agent + copilot + document-app searches
+    "tokens_per_query": 30,
+    "usd_per_1m_embed_tokens": 0.02,  # assumed managed embedding price; batch API for re-indexing
+}
+
+
+def rag_cost_per_year(r=RAG, a=ASSUMPTIONS):
+    m = r["usd_per_1m_embed_tokens"] / 1e6
+    initial = r["chunks"] * r["tokens_per_chunk"] * m
+    churn = r["chunks"] * r["weekly_churn"] * 52 * r["tokens_per_chunk"] * m
+    queries = r["queries_per_day"] * a["working_days_per_year"] * r["tokens_per_query"] * m
+    return {"initial": initial, "reembed": churn, "queries": queries, "total": initial + churn + queries}
+
+
 def openui_cost_per_turn(caching=True, a=ASSUMPTIONS):
     s = a["new_app_share_of_turns"]
     new = sum(call_cost(*c, caching=caching) for c in OPENUI_NEW)
@@ -134,6 +153,9 @@ def report():
               f"(dashboards ${wh['dashboards']:,.0f}, pipelines ${wh['pipelines']:,.0f})")
     print(f"  OpenUI turn ${openui_cost_per_turn():.4f} vs Next.js turn ${cost_per_turn('template_first'):.4f} "
           f"({cost_per_turn('template_first') / openui_cost_per_turn():.1f}x cheaper)")
+    rag = rag_cost_per_year()
+    print(f"  Retrieval embeddings: ${rag['total']:,.0f}/yr (initial ${rag['initial']:,.0f}, "
+          f"re-embedding ${rag['reembed']:,.0f}, queries ${rag['queries']:,.0f}); the index runs on existing Postgres")
     nocache = dict(WAREHOUSE, cache_hit_rate=0.0)
     print(f"  Without the Cube cache, dashboard queries would cost "
           f"${warehouse_cost_per_year(w=nocache)['dashboards']:,.0f}/yr instead of ${warehouse_cost_per_year()['dashboards']:,.0f}\n")
@@ -164,6 +186,7 @@ def _checks():
     assert openui_cost_per_turn() < cost_per_turn("template_first")
     assert abs(sum(APP_MIX.values()) - 1) < 1e-9
     assert warehouse_cost_per_year(w=dict(WAREHOUSE, cache_hit_rate=0.0))["total"] > warehouse_cost_per_year()["total"]
+    assert rag_cost_per_year()["total"] < 10_000   # ADR-0020: "well under $10k/yr"
     # Figures quoted in design.md §0 / §10.
     assert 60_000 < keystone_llm_cost_per_year() < 100_000
     assert 400_000 < warehouse_cost_per_year()["total"] < 560_000

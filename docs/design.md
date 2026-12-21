@@ -112,6 +112,7 @@ Everything in the first two columns is identical on any cloud; only the last col
 | Orchestration | **Apache Airflow** (Apache-2), **dbt Core** (Apache-2) | Metadata DB on CloudNativePG |
 | Spark | Databricks Jobs / Fabric Spark first; **Spark operator** (Apache-2) as fallback | Azure Databricks (AWS: EMR) |
 | Lakehouse tables | **Delta Lake** / **Apache Iceberg** (Apache-2) | ADLS Gen2 (AWS: S3) |
+| Retrieval (RAG) | **pgvector** (PostgreSQL licence) on CloudNativePG + Postgres full-text; **Docling** (MIT) document parsing; **OpenSearch k-NN** at 10× | Embeddings via LiteLLM: Azure AI Foundry (AWS: Bedrock) |
 | Builder UI | **Next.js**, Monaco (MIT) | — |
 
 **What stays custom (the product):** Temporal workflow and activity code (the agent loop, publish, lifecycle), the **spec compiler** (entity spec → SQL schema, RLS policies, grants, PostgREST config, Atlas desired state), the agent tools, Rego policies, the template catalog with its generators and context cards, the builder UI, the **`@corp/ui` component catalog** that OpenUI renders, the **pipeline-spec → DAG factory**, the **connector MCP servers**, and the metric certification workflow.
@@ -426,7 +427,61 @@ flowchart TB
 
 **The model reasons over metadata, not rows.** Data tools give it metric and dataset descriptions, column types, owners and PII tags (from Cube and OpenMetadata) and at most a few sample rows where the classification allows. Query results flow straight from Cube to the renderer; the model chooses *which* metric and chart, never the values.
 
-Data tools: `list_metrics`, `describe_dataset`, `query_metric` (Cube query, row-limited), `preview_sql` (T0-T1 only: SQLGlot-validated, SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap), `update_pipeline_spec` (validated against [contracts/pipeline-spec.schema.json](../contracts/pipeline-spec.schema.json)), `write_view`. Data tools return metadata, shapes and errors to the model; rows go only to the preview. Served by the connector MCP servers through the worker, never directly by the model.
+Data tools: `search_knowledge` (permission-filtered retrieval, below), `list_metrics`, `describe_dataset`, `query_metric` (Cube query, row-limited), `preview_sql` (T0-T1 only: SQLGlot-validated, SELECT only, allowlisted tables, LIMIT, EXPLAIN cost cap), `update_pipeline_spec` (validated against [contracts/pipeline-spec.schema.json](../contracts/pipeline-spec.schema.json)), `write_view`. Data tools return metadata, shapes and errors to the model; rows go only to the preview. Served by the connector MCP servers through the worker, never directly by the model.
+
+### Retrieval (RAG): catalog, templates and documents
+
+The agent, the in-app copilot and document-grounded apps retrieve from three corpora ([ADR-0020](adr/0020-retrieval-and-permission-aware-rag.md)):
+
+| Corpus | Chunk = | Used for | Size |
+|---|---|---|---|
+| **Data catalog** (OpenMetadata, Cube) | One metric, glossary term or dataset; columns in groups of ≤ 40 with the table description | Grounding prompts in the right certified metric | ~1-5M chunks |
+| **Templates and components** | One template context card or `@corp/ui` component doc | Template match, writing views | ~1k |
+| **Documents** (certified collections: finance policies, accounting manuals, board-pack commentary, engagement deliverables on SharePoint / OneDrive) | A heading section of ~500-800 tokens, ~10% overlap, tables kept whole, heading path kept (layout-aware parsing with **Docling**) | Copilot explanations with citations; document-grounded apps ("what does our policy say about…") | Grows with collections |
+
+```mermaid
+flowchart LR
+    subgraph SRC["Sources (certified catalog)"]
+        OMD["OpenMetadata + Cube<br/>metrics, datasets, glossary"]
+        SP["SharePoint / OneDrive<br/>document collections"]
+        TPL["Templates + @corp/ui docs"]
+    end
+
+    subgraph IDX["Indexer (Airflow, in the stamp)"]
+        CH["Chunk by structure<br/>Docling for documents"]
+        META["Attach metadata<br/>allowed_principals[] from source ACL,<br/>classification, label, stamp, acl_version"]
+        EMB["Embed via LiteLLM<br/>routed by classification"]
+    end
+
+    subgraph STORE["pgvector on CloudNativePG<br/>(OpenSearch k-NN at 10×)"]
+        CK[("chunks + embeddings<br/>full-text index<br/>RLS on principals, class, stamp")]
+    end
+
+    subgraph Q["Query (agent, copilot, app)"]
+        RW["Rewrite query<br/>router model"]
+        HY["Hybrid search<br/>BM25 + vector,<br/>permission pre-filter"]
+        RR["Fuse (RRF) + rerank"]
+        RC["Re-check access<br/>at the source for top-k"]
+        CTX["Fenced context<br/>with citations"]
+    end
+
+    OMD --> CH
+    SP --> CH
+    TPL --> CH
+    CH --> META --> EMB --> CK
+    RW --> HY --> RR --> RC --> CTX
+    CK --> HY
+```
+
+**Permission filter on chunk metadata.** Every chunk carries `allowed_principals[]` copied from its source's ACL (Unity Catalog grants, Snowflake roles, SharePoint item permissions), its classification and Purview label, the stamp and an `acl_version`. Row-level security on the chunk table applies `allowed_principals && caller_principals`, the classification ceiling and the stamp **inside the search**, so forbidden chunks are never candidates. Filtering after the search is rejected: it loses recall and leaks existence through counts and timing.
+
+- **Caller principals** come from the token's Entra groups; past the token's group limit they are fetched from Microsoft Graph and cached for minutes, keyed per user.
+- **Scope:** the agent inside a project searches only the project's bound sources and collections; catalog discovery searches what the builder may access; the copilot searches as the viewer.
+- **Freshness:** change notifications (OpenMetadata events, Microsoft Graph for SharePoint) re-index within minutes; a nightly reconciliation catches missed events; the **final top-k are re-checked against the source** before use, which closes the sync-lag window.
+- **Document text does reach the model** (warehouse rows don't): only text the caller may read, routed to providers by its classification, fenced as untrusted data. Documents with encryption-based protection (Purview "restricted") are not indexed.
+- **Embeddings are classified like their source**, stay in the stamp, and are deleted with it on erasure requests or source deletion.
+- **Model and scale:** the embedding model is pinned; a change rebuilds into a new index and switches over. pgvector (filtered HNSW with iterative scans) covers year 1; at 10× (~50M chunks) the path is **OpenSearch k-NN** with document-level security, which we already run.
+- **Evals:** recall@10 on golden questions, groundedness of cited answers, and **permission-leak cases that fail the build** if a forbidden chunk is ever returned.
 
 Edit protocol for the custom variant (tool calling, OpenAI-compatible): `write_file`, `edit_file` (search/replace), `delete_file`, `add_dependency` (allowlist-checked), `update_entity_spec` (data model changes go through the spec, never SQL), `run_check`. Definitions in [contracts/agent-tools.json](../contracts/agent-tools.json). Every argument is validated server-side.
 
@@ -605,6 +660,7 @@ Connectors are a **certified catalog** owned by the data platform team; builders
 | **Catalog and lineage** | The agent's map of what exists, who owns it, what is PII | OpenMetadata synced from Unity Catalog / Purview | Collibra |
 | **Identity** | Viewer-level entitlements on the platform | Keycloak token exchange to Entra-backed platform OAuth; per-app service principals | — |
 | **Compute** | Heavy transforms | Databricks Jobs, Fabric Spark; Spark operator fallback | (AWS: EMR) |
+| **Documents** | Policies and commentary explain the numbers | Certified SharePoint / OneDrive collections, indexed with their permissions for retrieval (§6) | Confluence, ServiceNow knowledge |
 | **Files** | Finance runs on Excel | Excel / CSV upload, SharePoint / OneDrive pick, loaded by a pipeline into the app's lakehouse schema | — |
 | **Business systems** | Data not yet in the lake | Read via the lakehouse only | SAP, Workday, Oracle Fusion, Anaplan, Salesforce, ServiceNow via **dlt** loaders; write-back later |
 | **Reference data** | Shared finance dimensions | Fiscal calendar, FX rates, chart of accounts, org hierarchy as certified datasets | Licensed market data (Bloomberg, LSEG) under its licence terms |
@@ -813,6 +869,10 @@ flowchart LR
 | 21 | **Inference from aggregates** | Small groups reveal one person's pay or rating | Small-cell suppression on PII / HR measures (min group 10); no row-level drill on PII datasets |
 | 22 | **Pipeline abuse** | A generated transform overwrites shared tables, burns compute, or exfiltrates | DAGs compiled from specs; writes only to the app's schema; cluster policies with no internet egress; budget and timeout per run; approval at T2+ |
 | 23 | **Cross-client leakage (T4)** | One client sees another client's rows | Per-client security context in Cube from the token claim, per-client extract schemas, automated cross-tenant tests before every T4 publish, independence check |
+| 24 | **Retrieval existence leak** | A search result reveals that a confidential table or document exists | Permission **pre-filter** inside the search via RLS on chunk metadata; no counts or facets over forbidden chunks; agent scoped to the project's bound sources |
+| 25 | **Stale permissions in the index** | Access removed at the source still returns chunks | Change notifications re-index within minutes; nightly reconciliation; final top-k re-checked against the source |
+| 26 | **Injection through retrieved text** | A document instructs the agent or copilot | Retrieved text fenced as untrusted data; read-only tools in the caller's identity; no tool accepts instructions from content |
+| 27 | **Embedding and cache leakage** | Embeddings inverted to text; a cached answer served across users | Embeddings classified like the source and kept in the stamp; retrieval and answer caches keyed by the caller's principal set |
 | 16 | **Self-run platform components** | Unpatched Postgres, Ceph, OpenBao, Keycloak, LiteLLM, Cube, Trino, Airflow | GitOps (Argo CD) + Renovate for version bumps, Trivy image scans in Harbor, monthly patch window, CIS benchmarks via Gatekeeper policies. |
 
 ### Supply chain pipeline (the internal-registry approach)

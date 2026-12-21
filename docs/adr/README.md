@@ -23,3 +23,4 @@ Each ADR records one decision from the [design](../design.md): context, options 
 | [0017](0017-data-connectivity-and-semantic-layer.md) | Query data in place through certified connectors and a Cube semantic layer, as the viewer | Accepted |
 | [0018](0018-pipelines-airflow-spark.md) | Pipelines: our Airflow orchestrates, compute runs where the data lives | Accepted |
 | [0019](0019-external-audience-tier.md) | T4 external tier for sharing data apps with clients | Accepted |
+| [0020](0020-retrieval-and-permission-aware-rag.md) | Retrieval (RAG) over catalog, templates and documents: structure-aware chunks, pgvector + RLS pre-filter, re-check on read; OpenSearch k-NN at 10× | Accepted |

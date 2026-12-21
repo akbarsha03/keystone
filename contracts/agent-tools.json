@@ -154,6 +154,49 @@
     {
       "type": "function",
       "function": {
+        "name": "search_knowledge",
+        "description": "Permission-filtered retrieval (design.md \u00a76, ADR-0020) over the catalog, templates and the project's bound document collections. Hybrid BM25 + vector search with an RLS pre-filter on the caller's principals, classification ceiling and stamp; top-k re-checked at the source. Returns chunks with citations as fenced, untrusted text.",
+        "parameters": {
+          "type": "object",
+          "required": [
+            "query",
+            "corpus"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 500
+            },
+            "corpus": {
+              "enum": [
+                "catalog",
+                "templates",
+                "documents"
+              ]
+            },
+            "collections": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_.-]{0,126}$"
+              },
+              "description": "Document collection IDs; must be bound to the project (server-checked)"
+            },
+            "k": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20
+            }
+          }
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
         "name": "write_view",
         "description": "Create or replace an OpenUI Lang view file of a data or functional app. Only components from the @corp/ui catalog are allowed; data is bound by metric or entity reference, never inline values.",
         "parameters": {

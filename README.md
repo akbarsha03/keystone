@@ -6,7 +6,7 @@ This repo is a **system design**, not an implementation: a take-home for a princ
 
 > Infrastructure: **Azure**, with the AWS equivalent in brackets as `(AWS: …)`. Everything above the VM layer is open source and identical on both.
 
-> 🔎 **[Explore the design interactively](https://akbarsha03.github.io/keystone/)**: start from 8 high-level concepts and zoom into components, then flows (publish pipeline, generation ladder, the four isolation layers, supply chain, rollout). The side panel shows the key point, numbers, stack and doc links for whatever you select. Source: [prototype/keystone-explorer.html](prototype/keystone-explorer.html).
+> 🔎 **[Explore the design interactively](https://akbarsha03.github.io/keystone/)**: start from 8 high-level concepts and zoom into components, then flows (data access, pipelines, retrieval, observability, publish pipeline, generation ladder, isolation layers, supply chain, rollout). The side panel explains whatever you select in plain English (green box), then the key point, numbers, stack and doc links. Builder platform → Builder UI + BFF has a live preview of the visual builder. Source: [prototype/keystone-explorer.html](prototype/keystone-explorer.html).
 
 ## The one idea
 
@@ -195,6 +195,7 @@ Every diagram in the repo (27), grouped by document. Links jump to the heading a
 | 4 | [Request lifecycle: one prompt → updated preview (durable)](docs/design.md#request-lifecycle-one-prompt--updated-preview-durable) | [5. Architecture](docs/design.md#5-architecture) | Sequence | One chat message through BFF, Temporal, models, sandbox and git, with streaming |
 | 5 | [Platform data model](docs/design.md#platform-data-model) | [5. Architecture](docs/design.md#5-architecture) | Entity-relationship | Users, projects, messages, versions, deployments, templates |
 | 6 | [Deployment stamps (residency)](docs/design.md#deployment-stamps-residency) | [5. Architecture](docs/design.md#5-architecture) | Flowchart | One stamp per geography, global directory, warm DR stamp |
+| 6a | [Retrieval (RAG)](docs/design.md#retrieval-rag-catalog-templates-and-documents) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | Sources → chunk by structure → permission metadata → embed → pgvector → hybrid search with pre-filter → rerank → re-check → cited context |
 | 7 | [Agent loop (a Temporal workflow)](docs/design.md#agent-loop-a-temporal-workflow) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | Classify, pick a rung, tool calls, checks, retries, commit |
 | 8 | [Failure path (non-technical user never sees a broken preview)](docs/design.md#failure-path-non-technical-user-never-sees-a-broken-preview) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | Rollback, best-of-3 escalation, plain-language message, CoE failure queue |
 | 9 | [LLM resilience](docs/design.md#llm-resilience) | [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Flowchart | What runs when the coder fleet is busy or down (degrade by rung) |
@@ -249,7 +250,7 @@ All from [`cost-model/cost_model.py`](cost-model/cost_model.py). Change an assum
 | 5 minutes | This README + [design.md §0 Summary](docs/design.md#0-summary) (trade-off, decisions, OSS stack table) |
 | 30 minutes | [docs/design.md](docs/design.md) §4-13 (architecture, agent, sandbox, data, security, cost, lifecycle, SLOs, rollout) |
 | A security hat on | [docs/threat-model.md](docs/threat-model.md) (STRIDE per trust boundary) + design.md §9 |
-| An architect hat on | [docs/adr/](docs/adr/README.md) (19 decisions, with superseded ones kept) + [contracts/](contracts/) |
+| An architect hat on | [docs/adr/](docs/adr/README.md) (20 decisions, with superseded ones kept) + [contracts/](contracts/) |
 | A finance hat on | `python3 cost-model/cost_model.py` |
 | A preference for pictures | [Diagram index](#diagram-index): all 27 diagrams, one click each |
 | A preference for clicking | [Interactive explorer](https://akbarsha03.github.io/keystone/): zoom from concepts to components to flows |
@@ -265,10 +266,10 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [0. Summary](docs/design.md#0-summary) | The one idea, principles, scale assumptions, the open-source trade-off, key decisions with rejected alternatives, full OSS stack table with Azure (AWS) equivalents |
 | [4. Product and users](docs/design.md#4-product-and-users) | Personas and audiences, scope, the three app types (data, functional, custom), core user journey |
 | [5. Architecture](docs/design.md#5-architecture) | Layered overview, container view, durable request lifecycle (Temporal), platform data model, deployment stamps |
-| [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Router and coder models as managed APIs (Foundry, Bedrock, OpenRouter) behind LiteLLM, classification-based routing, agent loop, failure path, LLM resilience, promptfoo eval gate |
+| [6. Agent and LLM pipeline](docs/design.md#6-agent-and-llm-pipeline) | Router and coder models as managed APIs (Foundry, Bedrock, OpenRouter) behind LiteLLM, classification-based routing, retrieval (RAG) over catalog, templates and documents with a permission pre-filter on chunk metadata, agent loop, failure path, LLM resilience, promptfoo eval gate |
 | [7. Sandbox and preview](docs/design.md#7-sandbox-and-preview) | agent-sandbox + Kata microVMs, warm pool sizing, Cilium egress, preview path on a separate domain |
 | [8. Data access](docs/design.md#8-data-access) | Data apps: connector catalog, Cube semantic layer, viewer identity (on-behalf-of), Airflow + Spark pipelines, finance-grade numbers. Functional apps: PostgREST over schema per app, per-app token binding, RLS and column grants, spec compiler + Atlas migrations |
-| [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Trust boundaries, 23 attack vectors and controls (incl. generated queries, confused deputy, injection through data, export, small-cell inference, pipelines, cross-client), supply-chain pipeline |
+| [9. Security: containing the attack vectors](docs/design.md#9-security-containing-the-attack-vectors) | Trust boundaries, 27 attack vectors and controls (incl. generated queries, confused deputy, injection through data, export, small-cell inference, pipelines, cross-client, retrieval existence leaks and stale permissions), supply-chain pipeline |
 | [10. Cost: template-first generation](docs/design.md#10-cost-template-first-generation) | Two running costs (LLM tokens, warehouse compute), generation ladder, template library, prompt-cache layout, cost levers, annual spend |
 | [11. Publish and app lifecycle](docs/design.md#11-publish-and-app-lifecycle) | Publish tiers T0-T4 (OPA, incl. external clients and SOX maker-checker), publish workflow (Tekton + Chains), shared app host, app lifecycle and eject |
 | [12. Observability and SLOs](docs/design.md#12-observability-and-slos) | SLOs, telemetry (OpenTelemetry, Prometheus, Jaeger, OpenSearch, Langfuse), noisy neighbours, alerting to on-call, app owners and business users (Alertmanager, Grafana, Teams, email, ServiceNow) |
@@ -305,6 +306,11 @@ Every page in the repo, with what you'll find there. Section links jump straight
 | [0013](docs/adr/0013-agent-sandbox-kata.md) | Run generated code in agent-sandbox + Kata microVMs | Accepted |
 | [0014](docs/adr/0014-temporal-durable-workflows.md) | Temporal for durable agent runs, publish and lifecycle | Accepted |
 | [0015](docs/adr/0015-managed-llm-apis.md) | Consume LLMs as managed APIs (Azure AI Foundry, AWS Bedrock, OpenRouter) behind LiteLLM | Accepted |
+| [0016](docs/adr/0016-app-types-and-openui.md) | Two app types (data, functional), rendered with OpenUI by default; Next.js as the custom variant | Accepted |
+| [0017](docs/adr/0017-data-connectivity-and-semantic-layer.md) | Query data in place through certified connectors and a Cube semantic layer, as the viewer | Accepted |
+| [0018](docs/adr/0018-pipelines-airflow-spark.md) | Pipelines: our Airflow orchestrates, compute runs where the data lives | Accepted |
+| [0019](docs/adr/0019-external-audience-tier.md) | T4 external tier for sharing data apps with clients | Accepted |
+| [0020](docs/adr/0020-retrieval-and-permission-aware-rag.md) | Retrieval (RAG) over catalog, templates and documents: structure-aware chunks, pgvector + RLS permission pre-filter, re-check on read; OpenSearch k-NN at 10× | Accepted |
 
 ### Contracts, models and evals
 
@@ -312,7 +318,7 @@ Every page in the repo, with what you'll find there. Section links jump straight
 |---|---|
 | [contracts/entity-spec.schema.json](contracts/entity-spec.schema.json) | App data model (JSON Schema). Compiled into the Postgres schema, column grants, RLS policies, PostgREST config and Atlas desired state; drives the generators |
 | [contracts/data-service.openapi.yaml](contracts/data-service.openapi.yaml) | PostgREST data API for the example app, including how a request is authorized end to end |
-| [contracts/agent-tools.json](contracts/agent-tools.json) | The 12 tools the model can call (views, metrics, datasets, pipeline spec, and file edits for the custom variant), with server-side validation rules |
+| [contracts/agent-tools.json](contracts/agent-tools.json) | The 13 tools the model can call (views, retrieval, metrics, datasets, pipeline spec, and file edits for the custom variant), with server-side validation rules |
 | [contracts/pipeline-spec.schema.json](contracts/pipeline-spec.schema.json) | What the model may write for a pipeline: bound sources, SELECT or template transforms, checks, capped schedule and budget; output schema is server-derived |
 | [contracts/sandbox.ts](contracts/sandbox.ts) | Thin sandbox interface over agent-sandbox + Kata (E2B fallback) |
 | [contracts/template.schema.json](contracts/template.schema.json) | Template manifest (`template.json`) that drives matching, parameters and generators |
@@ -334,7 +340,7 @@ Every page in the repo, with what you'll find there. Section links jump straight
 
 ## What we build vs what we adopt
 
-**Adopted (open source):** Kubernetes, Cilium, Envoy Gateway, Keycloak, LiteLLM, Temporal, Valkey, CloudNativePG, PostgREST, Atlas, OPA, agent-sandbox, Kata Containers, Rook-Ceph, OpenBao, Forgejo, Verdaccio, Harbor, Tekton + Chains, cosign, Semgrep, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype, OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse, promptfoo, Plop, ts-morph, Next.js, Argo CD, OpenTofu; for data: OpenUI, CopilotKit + AG-UI, Cube, Trino, ADBC / Arrow, SQLGlot, OpenMetadata, Airflow, dbt Core, Spark operator, Delta Lake / Iceberg.
+**Adopted (open source):** Kubernetes, Cilium, Envoy Gateway, Keycloak, LiteLLM, Temporal, Valkey, CloudNativePG, PostgREST, Atlas, OPA, agent-sandbox, Kata Containers, Rook-Ceph, OpenBao, Forgejo, Verdaccio, Harbor, Tekton + Chains, cosign, Semgrep, gitleaks, OSV-Scanner, GuardDog, Trivy, Syft/Grype, OpenTelemetry, Prometheus, Jaeger, OpenSearch, Grafana, Langfuse, promptfoo, Plop, ts-morph, Next.js, Argo CD, OpenTofu; for data: OpenUI, CopilotKit + AG-UI, pgvector, Docling, Cube, Trino, ADBC / Arrow, SQLGlot, OpenMetadata, Airflow, dbt Core, Spark operator, Delta Lake / Iceberg.
 
 **Consumed as managed APIs (not self-run):** the LLMs: Azure AI Foundry, AWS Bedrock, OpenRouter (non-confidential only).
 
