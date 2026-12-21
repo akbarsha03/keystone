@@ -182,7 +182,7 @@
       ]
     },
     "rule": {
-      "description": "Who a rule admits. Compiled into Postgres RLS policies; the user's Entra identity is set on the connection by the data service.",
+      "description": "Who a rule admits. Compiled into Postgres RLS policies (with WITH CHECK). PostgREST sets the user's verified JWT claims (Keycloak, federated to Entra ID) on the connection; app code never does.",
       "oneOf": [
         {
           "const": "app_users"
